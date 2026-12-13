@@ -183,14 +183,23 @@
         const stTag = a.status === "in_progress"
           ? '<span class="tag tag-blue">当前主攻</span>'
           : '<span class="tag tag-amber">下一步待啃</span>';
+        const extBtn = a.resource_url
+          ? '<a class="btn btn-sm btn-ghost" href="' + esc(a.resource_url) + '" target="_blank">原版公开教材 ↗</a>'
+          : "";
         return (
-          '<div style="padding:10px 12px;background:var(--bg-input);border:1px solid var(--border);border-radius:8px;margin-bottom:8px">' +
-            '<div style="display:flex;gap:8px;align-items:center;margin-bottom:4px">' +
-              stTag +
-              '<span class="tag tag-purple">' + esc(a.pillar) + "</span>" +
-              '<span class="muted-text">Stage ' + a.stage + " · " + esc(a.resource_name) + "</span>" +
+          '<div style="padding:12px 14px;background:var(--bg-input);border:1px solid var(--border);border-radius:8px;margin-bottom:10px">' +
+            '<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px">' +
+              '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+                stTag +
+                '<span class="tag tag-purple">' + esc(a.pillar) + "</span>" +
+                '<span class="muted-text">Stage ' + a.stage + " · " + esc(a.resource_name) + "</span>" +
+              "</div>" +
+              '<div style="display:flex;gap:6px">' +
+                '<button class="btn btn-sm btn-primary js-open-reader" data-id="' + a.id + '">开始学习：阅读精讲 & 源码 →</button>' +
+                extBtn +
+              "</div>" +
             "</div>" +
-            '<div style="font-weight:600;color:#fff;margin-bottom:3px">' + esc(a.title) + "</div>" +
+            '<div style="font-weight:600;color:#fff;margin-bottom:4px">' + esc(a.title) + "</div>" +
             '<div class="muted-text">产出标准：' + esc(a.deliverable) + "</div>" +
           "</div>"
         );
@@ -198,10 +207,10 @@
 
       const expsHtml = (d.next_experiments || []).map(function (e) {
         return (
-          '<div style="padding:10px 12px;background:var(--bg-input);border:1px solid var(--border);border-radius:8px;margin-bottom:8px">' +
-            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">' +
-              '<span class="tag tag-purple">' + esc(e.exp_code) + "</span>" +
-              '<span class="muted-text">' + esc(e.hardware_spec) + " · ~" + (e.est_vram_gb || "-") + " GB</span>" +
+          '<div style="padding:12px 14px;background:var(--bg-input);border:1px solid var(--border);border-radius:8px;margin-bottom:10px">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">' +
+              '<div><span class="tag tag-purple">' + esc(e.exp_code) + '</span> <span class="muted-text">' + esc(e.hardware_spec) + " · ~" + (e.est_vram_gb || "-") + " GB</span></div>" +
+              '<button class="btn btn-sm btn-success js-open-starter-doc">查看实操命令 & 脚本 →</button>' +
             "</div>" +
             '<div style="font-weight:600;color:#fff">' + esc(e.title) + "</div>" +
           "</div>"
@@ -222,6 +231,15 @@
 
       focusDeskEl.querySelectorAll(".js-focus-goto").forEach(function (b) {
         b.addEventListener("click", function () { switchTab(b.dataset.tab); });
+      });
+      focusDeskEl.querySelectorAll(".js-open-reader").forEach(function (b) {
+        b.addEventListener("click", function () { openStudyReader(Number(b.dataset.id)); });
+      });
+      focusDeskEl.querySelectorAll(".js-open-starter-doc").forEach(function (b) {
+        b.addEventListener("click", function () {
+          const firstId = (d.next_actions && d.next_actions[0]) ? d.next_actions[0].id : 1;
+          openStudyReader(firstId, "starter-README.md");
+        });
       });
       document.getElementById("btnBackToAllTracks").addEventListener("click", function () {
         setGlobalTrack("");
@@ -383,7 +401,8 @@
           (item.study_notes ? '<div class="roadmap-notes"><strong>学习笔记：</strong>' + esc(item.study_notes) + "</div>" : "") +
           "</div>" +
           '<div class="roadmap-controls">' +
-          '<select class="input-select btn-sm js-rm-status" data-id="' + item.id + '">' +
+          '<button class="btn btn-sm btn-primary btn-block js-open-reader" data-id="' + item.id + '">阅读精讲 & 源码 →</button>' +
+          '<select class="input-select btn-sm js-rm-status" data-id="' + item.id + '" style="width:100%">' +
             '<option value="todo"' + (item.status === "todo" ? " selected" : "") + ">状态：待开始</option>" +
             '<option value="in_progress"' + (item.status === "in_progress" ? " selected" : "") + ">状态：学习中</option>" +
             '<option value="done"' + (item.status === "done" ? " selected" : "") + ">状态：已通关</option>" +
@@ -404,6 +423,12 @@
         "</div>"
       );
     }).join("");
+
+    container.querySelectorAll(".js-open-reader").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        openStudyReader(Number(btn.dataset.id));
+      });
+    });
 
     container.querySelectorAll(".js-rm-status").forEach(function (sel) {
       sel.addEventListener("change", async function () {
@@ -1127,6 +1152,137 @@
     document.getElementById("modalBackdrop").classList.add("hidden");
   }
 
+  function closeReader() {
+    document.getElementById("readerBackdrop").classList.add("hidden");
+  }
+
+  function renderCodeSlice(codeObj) {
+    const viewEl = document.getElementById("readerCodeLines");
+    if (!viewEl || !codeObj || !codeObj.lines) return;
+    const headerLine =
+      '<div style="padding:4px 14px 8px;color:var(--accent-green);font-size:12px;border-bottom:1px solid var(--border);margin-bottom:6px;display:flex;justify-content:space-between;align-items:center">' +
+        "<span>文件：" + esc(codeObj.rel_path) + " (第 " + codeObj.start_line + "–" + codeObj.end_line + " 行 / 共 " + codeObj.total_lines + " 行)</span>" +
+        '<button class="btn btn-sm btn-ghost" id="btnLoadFullFile" data-file="' + esc(codeObj.file) + '">展开完整文件</button>' +
+      "</div>";
+    const linesHtml = codeObj.lines.map(function (ln) {
+      return '<div class="code-line"><span class="code-ln">' + ln.num + '</span><span class="code-txt">' + esc(ln.text) + "</span></div>";
+    }).join("");
+    viewEl.innerHTML = headerLine + linesHtml;
+
+    const fullBtn = document.getElementById("btnLoadFullFile");
+    if (fullBtn) {
+      fullBtn.onclick = async function () {
+        const fullCode = await api("/api/source?file=" + encodeURIComponent(fullBtn.dataset.file) + "&start=1&end=9999");
+        renderCodeSlice(fullCode);
+      };
+    }
+  }
+
+  async function openStudyReader(roadmapId, preferFile) {
+    const data = await api("/api/tutorial/roadmap/" + roadmapId);
+    const item = data.item;
+    const tut = data.tutorial;
+
+    document.getElementById("readerTitle").textContent = tut.lesson_title;
+    document.getElementById("readerSub").textContent = item.stage_name + " · 产出标准：" + item.deliverable;
+
+    const extLinksHtml = (tut.external_links && tut.external_links.length)
+      ? (
+        '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+        tut.external_links.map(function (lk) {
+          return '<a class="btn btn-sm btn-ghost" href="' + esc(lk.url) + '" target="_blank" style="color:#7eb0ff">' + esc(lk.label) + "</a>";
+        }).join("") +
+        "</div>"
+      )
+      : "";
+
+    const secsHtml = (tut.sections || []).map(function (s) {
+      return '<div class="lesson-sec"><h4>' + esc(s.heading) + "</h4><p>" + esc(s.body) + "</p></div>";
+    }).join("");
+
+    const checksHtml = (tut.self_checks || []).map(function (q) {
+      return '<li style="margin-bottom:6px;font-size:13px;color:var(--text-sub)">' + esc(q) + "</li>";
+    }).join("");
+
+    const tabs = tut.code_tabs || [];
+    const tabsHtml = tabs.map(function (t, idx) {
+      return (
+        '<button type="button" class="chip js-code-tab ' + (idx === 0 && !preferFile ? "active" : "") +
+        '" data-file="' + esc(t.file) + '" data-start="' + t.start + '" data-end="' + t.end + '">' +
+        esc(t.label) + "</button>"
+      );
+    }).join("");
+
+    document.getElementById("readerBody").innerHTML =
+      '<div class="reader-left">' +
+        '<div style="font-size:13.5px;color:var(--text-sub);background:rgba(79,140,255,0.09);border:1px solid rgba(79,140,255,0.3);padding:11px 14px;border-radius:8px">' +
+          "<strong>本节导读：</strong>" + esc(tut.overview) +
+        "</div>" +
+        extLinksHtml +
+        secsHtml +
+        (tut.commands ? (
+          '<div class="lesson-sec"><h4>三、配套终端实操命令</h4><pre class="cmd-pre">' + esc(tut.commands) + "</pre></div>"
+        ) : "") +
+        (checksHtml ? (
+          '<div class="lesson-sec"><h4>四、通关自检问答（能答出即真懂）</h4><ul style="padding-left:18px">' + checksHtml + "</ul></div>"
+        ) : "") +
+        '<div class="lesson-sec" style="border-color:var(--accent-purple)">' +
+          "<h4>五、边学边记（直接写入 SQLite 数据库）</h4>" +
+          '<textarea id="readerNoteInput" class="input-textarea" placeholder="把你读完本节讲义与右侧源码的核心推导或疑问记在这里...">' + esc(item.study_notes || "") + "</textarea>" +
+          '<div style="display:flex;gap:10px;justify-content:flex-end;margin-top:8px">' +
+            '<button type="button" class="btn btn-sm" id="btnReaderSaveNote">保存学习笔记</button>' +
+            '<button type="button" class="btn btn-sm btn-success" id="btnReaderMarkDone">保存笔记并标记本节【已通关】✓</button>' +
+          "</div>" +
+        "</div>" +
+      "</div>" +
+      '<div class="reader-right">' +
+        '<div class="reader-code-tabs">' + tabsHtml + "</div>" +
+        '<div class="reader-code-view" id="readerCodeLines"></div>' +
+      "</div>";
+
+    document.getElementById("readerBackdrop").classList.remove("hidden");
+
+    if (preferFile) {
+      const prefSlice = await api("/api/source?file=" + encodeURIComponent(preferFile) + "&start=1&end=9999");
+      renderCodeSlice(prefSlice);
+    } else if (data.initial_code) {
+      renderCodeSlice(data.initial_code);
+    }
+
+    document.querySelectorAll("#readerBody .js-code-tab").forEach(function (tb) {
+      tb.addEventListener("click", async function () {
+        document.querySelectorAll("#readerBody .js-code-tab").forEach(function (c) { c.classList.remove("active"); });
+        tb.classList.add("active");
+        const slice = await api(
+          "/api/source?file=" + encodeURIComponent(tb.dataset.file) +
+          "&start=" + tb.dataset.start + "&end=" + tb.dataset.end
+        );
+        renderCodeSlice(slice);
+      });
+    });
+
+    document.getElementById("btnReaderSaveNote").onclick = async function () {
+      const notes = document.getElementById("readerNoteInput").value;
+      await api("/api/roadmap/" + item.id, {
+        method: "PUT",
+        body: JSON.stringify({ study_notes: notes, status: item.status === "todo" ? "in_progress" : item.status }),
+      });
+      toast("学习笔记已保存至数据库！");
+      reloadActiveTab();
+    };
+
+    document.getElementById("btnReaderMarkDone").onclick = async function () {
+      const notes = document.getElementById("readerNoteInput").value;
+      await api("/api/roadmap/" + item.id, {
+        method: "PUT",
+        body: JSON.stringify({ study_notes: notes, status: "done", mastery_level: Math.max(4, item.mastery_level || 0) }),
+      });
+      toast("恭喜通关本节！进度与笔记已同步更新。");
+      closeReader();
+      reloadActiveTab();
+    };
+  }
+
   function initEvents() {
     document.querySelectorAll(".nav-btn").forEach(function (btn) {
       btn.addEventListener("click", function () { switchTab(btn.dataset.tab); });
@@ -1140,6 +1296,7 @@
 
     document.getElementById("btnExportVault").addEventListener("click", exportVault);
     document.getElementById("modalCloseBtn").addEventListener("click", closeModal);
+    document.getElementById("readerCloseBtn").addEventListener("click", closeReader);
 
     // Roadmap
     document.querySelectorAll("#roadmapStageFilters .chip").forEach(function (chip) {

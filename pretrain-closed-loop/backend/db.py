@@ -112,7 +112,7 @@ class PretrainDatabase(object):
         conn = self.connect()
         try:
             all_roadmap_rows = conn.execute(
-                "SELECT id, track, stage, stage_name, pillar, title, resource_name, deliverable, status, mastery_level FROM roadmap_items ORDER BY stage ASC, sort_order ASC, id ASC"
+                "SELECT id, track, stage, stage_name, pillar, title, resource_name, resource_url, deliverable, status, mastery_level FROM roadmap_items ORDER BY stage ASC, sort_order ASC, id ASC"
             ).fetchall()
 
             tracks_summary = {}
@@ -414,6 +414,13 @@ class PretrainDatabase(object):
                 return conn.execute("SELECT * FROM roadmap_items WHERE id = ?", (item_id,)).fetchone()
             finally:
                 conn.close()
+
+    def get_roadmap_item(self, item_id):
+        conn = self.connect()
+        try:
+            return conn.execute("SELECT * FROM roadmap_items WHERE id = ?", (item_id,)).fetchone()
+        finally:
+            conn.close()
 
     def delete_roadmap_item(self, item_id):
         with _DB_LOCK:

@@ -24,6 +24,7 @@ if PROJECT_ROOT not in sys.path:
 from backend.db import PretrainDatabase
 from backend.exporter import export_knowledge_vault
 from backend.seed_data import seed_if_empty
+from backend.tutorials import build_roadmap_tutorial, read_source_slice
 
 FRONTEND_DIR = os.path.join(PROJECT_ROOT, "frontend")
 
@@ -269,6 +270,24 @@ def make_handler(db):
                         status=qs.get("status", [None])[0],
                     )
                     return self._send_json(200, {"items": items})
+
+                m_tut = re.match(r"^/api/tutorial/roadmap/(\d+)$", path)
+                if m_tut:
+                    rm_item = db.get_roadmap_item(int(m_tut.group(1)))
+                    if not rm_item:
+                        return self._send_json(404, {"error": "Roadmap item not found"})
+                    tut = build_roadmap_tutorial(rm_item)
+                    first_code = None
+                    if tut.get("code_tabs"):
+                        ct = tut["code_tabs"][0]
+                        first_code = read_source_slice(ct["file"], ct["start"], ct["end"])
+                    return self._send_json(200, {"item": rm_item, "tutorial": tut, "initial_code": first_code})
+
+                if path == "/api/source":
+                    fkey = qs.get("file", ["pretrain.py"])[0]
+                    s_line = int(qs.get("start", ["1"])[0])
+                    e_line = int(qs.get("end", ["9999"])[0])
+                    return self._send_json(200, read_source_slice(fkey, s_line, e_line))
 
                 if path == "/api/reports":
                     items = db.list_reports(

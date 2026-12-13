@@ -124,7 +124,15 @@ def run_tests():
         assert post_est["fit_96gb"] is True
         assert post_est["rollout_share_pct"] > 50.0
 
-        # 6. Export Full-Lifecycle Knowledge Vault
+        # 6. In-App Tutorial & Source Code Reader Endpoints
+        code, tut_res = http_json(base_url, "GET", "/api/tutorial/roadmap/1")
+        assert code == 200 and "lesson_title" in tut_res["tutorial"]
+        assert len(tut_res["initial_code"]["lines"]) > 10
+
+        code, src_res = http_json(base_url, "GET", "/api/source?file=pretrain.py&start=250&end=270")
+        assert code == 200 and len(src_res["lines"]) == 21
+
+        # 7. Export Full-Lifecycle Knowledge Vault
         vault_res = export_knowledge_vault(db, vault_dir=test_vault_dir)
         assert vault_res["file_count"] >= 13
 
