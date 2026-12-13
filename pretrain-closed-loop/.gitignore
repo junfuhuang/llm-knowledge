@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+data/*.db
+data/*.db-wal
+data/*.db-shm
+starter-kit/data_demo/
+starter-kit/runs/
