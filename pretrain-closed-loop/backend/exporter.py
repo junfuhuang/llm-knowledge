@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-SQLite -> Git Markdown Knowledge Vault Exporter.
-Completes Stage 4 of the closed loop: persisting database insights as clean,
-version-controlled Markdown files ready for `git commit && git push`.
+SQLite -> Git Markdown Full-Lifecycle Knowledge Vault Exporter.
+Exports all 3 tracks (Pre-training, Post-training & RL, Eval & Inference Systems)
+into clean, structured Markdown files ready for `git commit && git push`.
 """
 
 import os
 import re
-from backend.db import BASE_DIR, now_iso
+from backend.db import BASE_DIR, TRACK_LABELS, now_iso
 
 
 DEFAULT_VAULT_DIR = os.path.join(BASE_DIR, "knowledge-vault")
@@ -41,23 +41,41 @@ def export_knowledge_vault(db, vault_dir=None):
 
     # 1. Vault Index README.md
     index_lines = [
-        "# 大模型预训练闭环知识库 (Knowledge Vault)",
+        "# 大模型 100% 全景技术闭环知识库 (Full-Map LLM Knowledge Vault)",
         "",
-        "> 自动从 SQLite 数据库导出于 `%s`。" % exported_at,
+        "> 自动从 SQLite 数据库导出于 `%s`。采用 **「三大核心主干（优先死磕） + 第四大高阶扩展版图（零盲区备查）」** 结构。" % exported_at,
         "",
-        "## 闭环总览指标",
+        "## 四大版图进度总览",
         "",
-        "- **四阶段打底进度**：`%d / %d` 已完成（`%.1f%%`）" % (
+    ]
+    for trk_key in ("pretrain", "posttrain", "eval_infer", "frontier_ext"):
+        ts = dashboard["tracks"].get(trk_key, {})
+        index_lines.append(
+            "- **%s**：路线节点 `%d / %d` (`%.1f%%`) | 6 维精读 `%d` 篇 | 实验方案 `%d` 组" % (
+                ts.get("label", trk_key),
+                ts.get("roadmap_done", 0),
+                ts.get("roadmap_total", 0),
+                ts.get("progress_pct", 0.0),
+                ts.get("reports_count", 0),
+                ts.get("experiments_count", 0),
+            )
+        )
+
+    index_lines.extend([
+        "",
+        "## 全局汇总指标",
+        "",
+        "- **总打底任务进度**：`%d / %d` 已完成（`%.1f%%`）" % (
             dashboard["roadmap"]["done"],
             dashboard["roadmap"]["total"],
             dashboard["roadmap"]["progress_pct"],
         ),
-        "- **6 维技术报告精读**：共 `%d` 篇（已完成 `%d` 篇，精读中 `%d` 篇）" % (
+        "- **6 维技术报告矩阵**：共 `%d` 篇（已完成 `%d` 篇，精读中 `%d` 篇）" % (
             dashboard["reports"]["total"],
             dashboard["reports"]["completed"],
             dashboard["reports"]["drafts"],
         ),
-        "- **小规模消融与踩坑实验**：共 `%d` 组（完成 `%d` 组，踩坑复盘 `%d` 组，进行中 `%d` 组）" % (
+        "- **单卡与消融/RL 实验账本**：共 `%d` 组（完成 `%d` 组，踩坑复盘 `%d` 组，进行中 `%d` 组）" % (
             dashboard["experiments"]["total"],
             dashboard["experiments"]["completed"],
             dashboard["experiments"]["pitfalls"],
@@ -71,26 +89,33 @@ def export_knowledge_vault(db, vault_dir=None):
         "",
         "## 目录导航",
         "",
-        "1. [四阶段系统打底路线图](./01-roadmap.md)",
-        "2. [前沿模型技术报告 6 维横向对比矩阵](./02-comparison-matrix.md)",
-        "3. [预训练消融与踩坑实验日志](./03-experiments-logbook.md)",
-        "4. [前沿论文与信号追踪池](./04-signal-inbox.md)",
+        "1. [全栈分赛道学习路线图（预训练 + 后训练 + 评测与推理）](./01-roadmap.md)",
+        "2. [前沿技术报告 6 维横向对比矩阵](./02-comparison-matrix.md)",
+        "3. [单卡 (H20/P800) 预训练、GRPO 后训练与评测实验日志](./03-experiments-logbook.md)",
+        "4. [高信噪比前沿论文与信号追踪池](./04-signal-inbox.md)",
         "5. 单篇技术报告精读卡片（`./reports/`）",
         "",
-    ]
+    ])
     index_path = os.path.join(target_dir, "README.md")
     with open(index_path, "w", encoding="utf-8") as f:
         f.write("\n".join(index_lines))
     written_files.append(index_path)
 
-    # 2. 01-roadmap.md
+    # 2. 01-roadmap.md grouped by Track -> Stage
     status_badge = {"done": "[x]", "in_progress": "[-]", "todo": "[ ]"}
-    rm_lines = ["# 四阶段预训练系统学习路线图", ""]
-    current_stage = None
+    rm_lines = ["# 大模型全栈系统学习路线图（预训练 · 后训练 · 评测与推理）", ""]
+    current_track = None
+    current_stage_name = None
     for item in roadmap:
-        if item["stage"] != current_stage:
-            current_stage = item["stage"]
-            rm_lines.append("## %s" % item["stage_name"])
+        trk = item.get("track", "pretrain")
+        if trk != current_track:
+            current_track = trk
+            current_stage_name = None
+            rm_lines.append("## 赛道：%s" % TRACK_LABELS.get(trk, trk))
+            rm_lines.append("")
+        if item["stage_name"] != current_stage_name:
+            current_stage_name = item["stage_name"]
+            rm_lines.append("### %s" % current_stage_name)
             rm_lines.append("")
         mark = status_badge.get(item["status"], "[ ]")
         rm_lines.append("- %s **[%s]** %s *(掌握度: %d/5)*" % (
@@ -111,14 +136,16 @@ def export_knowledge_vault(db, vault_dir=None):
 
     # 3. 02-comparison-matrix.md & individual report files
     matrix_lines = [
-        "# 前沿大模型预训练 6 维横向对比矩阵",
+        "# 大模型全栈技术报告 6 维横向对比矩阵",
         "",
-        "| 模型系列 | 开放程度 | 1. 架构创新 | 2. 数据工程 | 3. 优化与精度 | 4. 分布式系统 | 5. Mid-training 与衔接 | 6. 核心启发 |",
-        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        "| 赛道 | 模型 / 体系 | 开放程度 | 1. 架构/算法范式 | 2. 数据与奖励工程 | 3. 优化与防坍塌稳定性 | 4. 训推系统与吞吐 | 5. 阶段衔接与蒸馏 | 6. 核心复现启发 |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
     for rep in reports:
+        trk_label = TRACK_LABELS.get(rep.get("track", "pretrain"), "预训练")
         matrix_lines.append(
-            "| **%s**<br>(%s) | `%s` | %s | %s | %s | %s | %s | %s |" % (
+            "| `%s` | **%s**<br>(%s) | `%s` | %s | %s | %s | %s | %s | %s |" % (
+                _inline_cell(trk_label),
                 _inline_cell(rep["model_family"]),
                 _inline_cell(rep["release_period"]),
                 _inline_cell(rep["openness_tier"]),
@@ -136,28 +163,28 @@ def export_knowledge_vault(db, vault_dir=None):
         rep_doc = [
             "# %s" % rep["report_title"],
             "",
-            "- **模型家族**：%s" % rep["model_family"],
+            "- **所属赛道**：`%s` | **模型/体系**：%s" % (trk_label, rep["model_family"]),
             "- **机构**：%s | **时间**：%s | **开放层级**：`%s` | **推荐度**：`%d/5`" % (
                 rep["organization"], rep["release_period"], rep["openness_tier"], rep["rating"]
             ),
             "- **原始链接**：%s" % (rep["source_url"] or "N/A"),
             "",
-            "## 1. 架构创新 (Architecture & Attention / MoE)",
+            "## 1. 架构 / 算法核心范式",
             rep["dim_architecture"] or "待补充",
             "",
-            "## 2. 数据工程与配比 (Data Pipeline & Synthetic Curation)",
+            "## 2. 数据管线与可验证奖励工程",
             rep["dim_data_pipeline"] or "待补充",
             "",
-            "## 3. 优化器、精度与训练稳定性 (Optimization & Low-Precision)",
+            "## 3. 优化器、精度、KL/Clip 稳定性与防坍塌",
             rep["dim_optimization_precision"] or "待补充",
             "",
-            "## 4. 分布式并行与基础设施 (Distributed Systems & MFU)",
+            "## 4. 分布式训练与推理引擎协同 (Infra / Rollout / MFU)",
             rep["dim_distributed_infra"] or "待补充",
             "",
-            "## 5. Mid-training、长上下文与后训练衔接",
+            "## 5. 跨阶段衔接（Mid-training / 冷启动 / 在线策略蒸馏）",
             rep["dim_mid_training"] or "待补充",
             "",
-            "## 6. 核心评测结论与小规模复现启发",
+            "## 6. 核心评测结论与单卡 (H20/P800) 可复现启发",
             rep["dim_takeaways"] or "待补充",
             "",
         ]
@@ -171,21 +198,19 @@ def export_knowledge_vault(db, vault_dir=None):
     written_files.append(matrix_path)
 
     # 4. 03-experiments-logbook.md
-    exp_lines = ["# 小规模预训练与消融实验日志（含踩坑复盘）", ""]
+    exp_lines = ["# 全栈实验与踩坑复盘日志（预训练消融 · GRPO 强化学习 · 评测压测）", ""]
     for exp in experiments:
+        trk_label = TRACK_LABELS.get(exp.get("track", "pretrain"), "预训练")
         exp_lines.extend([
-            "## [%s] %s (`%s`)" % (exp["exp_code"], exp["title"], exp["status"]),
+            "## [%s] %s (`%s` · `%s`)" % (exp["exp_code"], exp["title"], trk_label, exp["status"]),
             "",
-            "- **规模配置**：总参数 `%.1fM`（激活 `%.1fM`） | 训练语料 `%.2fB Tokens` | 比例 `%.1f Tokens/ActiveParam`" % (
-                exp["model_params_m"],
-                exp["active_params_m"],
-                exp["tokens_b"],
-                (exp["tokens_b"] * 1000.0 / exp["active_params_m"]) if exp["active_params_m"] else 0.0,
+            "- **规模配置**：总参数 `%.1fM`（激活 `%.1fM`） | 训练/采样预算 `%.3fB Tokens`" % (
+                exp["model_params_m"], exp["active_params_m"], exp["tokens_b"]
             ),
-            "- **架构与系统**：`%s` | 优化器：`%s` | 精度：`%s` | 并行：`%s` (%s)" % (
+            "- **算法与系统**：`%s` | 优化/RL策略：`%s` | 精度：`%s` | 运行形态：`%s` (%s)" % (
                 exp["architecture_spec"], exp["optimizer_spec"], exp["precision_spec"], exp["parallel_spec"], exp["hardware_spec"]
             ),
-            "- **预算与指标**：算力 `%s` | 预估单卡显存 `%.1f GB` | Val Loss: `%s` | 实测 MFU: `%s`" % (
+            "- **预算与实测指标**：预算 `%s` | 预估峰值显存 `%.1f GB` | Val Loss / Reward: `%s` | 实测 MFU / 吞吐效率: `%s`" % (
                 exp["est_flops"] or "-",
                 exp["est_vram_gb"] or 0.0,
                 ("%.4f" % exp["val_loss"]) if exp["val_loss"] is not None else "-",
@@ -205,11 +230,12 @@ def export_knowledge_vault(db, vault_dir=None):
     written_files.append(exp_path)
 
     # 5. 04-signal-inbox.md
-    sig_lines = ["# 高信噪比前沿追踪管道归档", ""]
+    sig_lines = ["# 高信噪比全栈前沿追踪管道归档", ""]
     for sig in signals:
+        trk_label = TRACK_LABELS.get(sig.get("track", "pretrain"), "预训练")
         sig_lines.extend([
-            "### [%s] %s (`%s` | 信号分 %d/5)" % (
-                sig["triage_status"].upper(), sig["title"], sig["topic_tag"], sig["signal_score"]
+            "### [%s] %s (`%s` | `%s` | 信号分 %d/5)" % (
+                sig["triage_status"].upper(), sig["title"], trk_label, sig["topic_tag"], sig["signal_score"]
             ),
             "- **来源**：`%s` · %s (%s) %s" % (
                 sig["source_type"], sig["source_org"], sig["published_date"], sig["url"]
@@ -229,7 +255,7 @@ def export_knowledge_vault(db, vault_dir=None):
             "vault_exported",
             "vault",
             len(written_files),
-            "已将数据库最新知识同步导出为 %d 个 Git Markdown 文件（knowledge-vault/）" % len(written_files),
+            "已将全栈知识库（预训练+后训练+评测推理）导出为 %d 个 Git Markdown 文件" % len(written_files),
         )
         conn.commit()
     finally:

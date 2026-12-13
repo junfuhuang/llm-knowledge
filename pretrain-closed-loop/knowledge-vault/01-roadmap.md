@@ -1,6 +1,8 @@
-# 四阶段预训练系统学习路线图
+# 大模型全栈系统学习路线图（预训练 · 后训练 · 评测与推理）
 
-## 阶段 1：理论与极简代码打底
+## 赛道：① 预训练 & Mid-training [核心主干]
+
+### 阶段 1：理论与极简代码打底
 
 - [-] **[Optimization]** 【单卡破冰 · 第1周】在单张 GPU 上用梯度累积 + BF16/FP16 跑通 30M 模型完整预训练 *(掌握度: 1/5)*
   - 核心资料：Karpathy nanoGPT + FineWeb-Edu sample-10BT / TinyStories (https://github.com/karpathy/nanoGPT)
@@ -21,7 +23,7 @@
   - 核心资料：PyTorch torchtitan & AI2 OLMo GitHub (https://github.com/pytorch/torchtitan)
   - 闭环产出标准：绘制从 DataLoader Checkpoint 恢复、梯度裁剪到异步指标记录的完整工程流程图
 
-## 阶段 2：数据工程与炼丹消融直觉
+### 阶段 2：数据工程与炼丹消融直觉
 
 - [ ] **[Data]** 掌握万亿级网页语料清洗管线：URL过滤、文本提取、MinHash 去重与质量分类器 *(掌握度: 0/5)*
   - 核心资料：Hugging Face FineWeb & FineWeb-Edu 技术报告 (https://huggingface.co/spaces/HuggingFaceFW/blogpost-fineweb-v1)
@@ -41,7 +43,7 @@
   - 核心资料：Qwen3 技术报告 & Cosmopedia / Nemotron-CC (https://huggingface.co/Qwen)
   - 闭环产出标准：设计一套针对理工科 PDF/代码的清洗+改写 Prompt 管线并评估下游 GSM8K/HumanEval 增益
 
-## 阶段 3：超大规模分布式并行系统
+### 阶段 3：超大规模分布式并行系统
 
 - [ ] **[Infra]** 吃透 5D 并行机制：DP(ZeRO/FSDP) + TP + PP + CP(长序列) + EP(专家并行) *(掌握度: 0/5)*
   - 核心资料：Hugging Face - The Ultra-Scale Playbook (https://huggingface.co/spaces/nanotron/ultrascale-playbook)
@@ -56,7 +58,7 @@
   - 核心资料：DeepSeek-V4 & AI2 OLMo 3 Hybrid Attention Reports (https://allenai.org/olmo)
   - 闭环产出标准：对比标准 GQA、MLA、Linear+Full Hybrid 在 128K-1M 上下文下的 KV Cache 占用与大海捞针表现
 
-## 阶段 4：Mid-training 与前沿闭环沉淀
+### 阶段 4：Mid-training 与前沿闭环沉淀
 
 - [ ] **[Mid-training]** 研究 Mid-training（退火/中期训练）范式：长上下文渐进扩窗与推理/Agent 轨迹打底 *(掌握度: 0/5)*
   - 核心资料：OLMo 2/3 + Qwen3 + DeepSeek-V4 Mid-training 章节 (https://arxiv.org/)
@@ -69,3 +71,119 @@
 - [ ] **[Architecture]** 完成主流前沿模型家族 6 维横向对比矩阵并归档至 Git 知识库 *(掌握度: 0/5)*
   - 核心资料：本系统 6 维精读矩阵 -> Markdown Vault 导出
   - 闭环产出标准：形成覆盖 DeepSeek / OLMo / Qwen / Gemma / 闭源信号的结构化对比手册并推送远端仓库
+
+## 赛道：② 后训练 & 强化学习 (SFT/DPO/GRPO) [核心主干]
+
+### 后训练 · 阶段 1：SFT 指令微调与长思维链冷启动
+
+- [ ] **[Alignment & SFT]** 掌握现代 SFT 核心细节：Chat Template、Assistant Loss Masking、Sequence Packing 与熵坍塌控制 *(掌握度: 0/5)*
+  - 核心资料：RLHF Book (Nathan Lambert) + AI2 TÜLU 3 SFT 章节 (https://rlhfbook.com/)
+  - 闭环产出标准：在单张 H20/P800 上跑通 Qwen3/OLMo SFT，验证不对 Prompt 算 Loss 与防过拟合 Early Stopping 策略
+  - 学习笔记：现代 SFT 铁律：少而极精，若 SFT 训得过久把策略熵压死，后续做 GRPO 强化学习将难以探索出新解题路径。
+
+- [ ] **[Data]** 拒绝采样（Rejection Sampling）与长思维链（Long-CoT）冷启动轨迹合成 *(掌握度: 0/5)*
+  - 核心资料：DeepSeek-R1 Cold-Start Data & Smol Training Playbook (Post-training) (https://huggingface.co/spaces/HuggingFaceTB/smol-training-playbook)
+  - 闭环产出标准：构造数千条带 `<think>...</think>` 规范反思结构的冷启动数据，对比直接 RL 与冷启动后 RL 的可读性差异
+
+### 后训练 · 阶段 2：DPO / 在线偏好对齐与防坍塌
+
+- [ ] **[Alignment & SFT]** 吃透 DPO / SimPO 数学推导与 On-Policy 自采样偏好对构建（解决离线分布偏移） *(掌握度: 0/5)*
+  - 核心资料：DPO 原论文 + TÜLU 3 Preference Tuning + HuggingFace TRL (https://github.com/huggingface/trl)
+  - 闭环产出标准：对比离线开源偏好集 vs 模型自采样 Chosen/Rejected 对的胜率，并监控 Chosen 对数概率防止同时下降
+
+### 后训练 · 阶段 3：可验证奖励强化学习 (GRPO / DAPO / verl)
+
+- [-] **[RLVR & Agentic]** 【核心皇冠技能】从零手写纯 PyTorch GRPO：组采样 Rollout、规则奖励、无 Critic 组内归一化优势与 KL 惩罚 *(掌握度: 1/5)*
+  - 核心资料：DeepSeekMath + DeepSeek-R1 + 本仓库 starter-kit/posttrain_grpo.py (https://github.com/deepseek-ai/DeepSeek-R1)
+  - 闭环产出标准：单卡跑通 starter-kit/posttrain_grpo.py，亲眼观察数学/逻辑规则奖励从 0.2 爬升至 0.85+ 及输出长度自适应增长
+  - 学习笔记：H20 4.0 TB/s 超高显存带宽非常适合做 GRPO 的大批量自回归 Rollout 采样！
+
+- [ ] **[RLVR & Agentic]** 攻克 RLVR 四大翻车陷阱：精读《DAPO》掌握 Clip-Higher、动态采样过滤、Token-level Loss 与超长软惩罚 *(掌握度: 0/5)*
+  - 核心资料：DAPO Technical Report & verl 官方复现配方 (https://github.com/volcengine/verl)
+  - 闭环产出标准：掌握当一组 G 个回答全对或全错（std=0 梯度归零）以及策略熵过快掉零导致停止探索时的标准修复方案
+
+- [ ] **[Infra]** 掌握工业级 RL 训推解耦框架：verl / OpenRLHF（vLLM/SGLang 异步生成 + FSDP 权重热同步） *(掌握度: 0/5)*
+  - 核心资料：verl (Volcano Engine RL) & OpenRLHF 文档源码 (https://github.com/volcengine/verl)
+  - 闭环产出标准：在单张 96GB H20 上配置 vLLM 显存占比（如 gpu_memory_utilization=0.45）跑通 Qwen3-4B/8B GSM8K GRPO
+
+### 后训练 · 阶段 4：多步沙箱 Agentic RL 与在线策略蒸馏
+
+- [ ] **[RLVR & Agentic]** 多轮环境交互 Agentic RL 与在线策略蒸馏（On-Policy Distillation：小模型吸收旗舰推理力） *(掌握度: 0/5)*
+  - 核心资料：Qwen3 Post-training / DeepSeek-V4 On-Policy Distillation / SWE-RL (https://huggingface.co/Qwen)
+  - 闭环产出标准：设计一个带 Python 单元测试执行反馈的两轮『生成代码 -> 看报错 -> 修复』微缩 Agent RL 或在线蒸馏闭环
+
+## 赛道：③ 评测防污染 · 推理加速 · Agent沙箱 [核心主干]
+
+### 评测与系统 · 阶段 1：科学评测基准构建与训练集去污染
+
+- [ ] **[Eval & Flywheel]** 构建防自欺评测标尺：Base评测(BPB/RULER大海捞针) vs 推理Agent评测(Pass@k / LiveCodeBench / SWE-bench) 与去污染 *(掌握度: 0/5)*
+  - 核心资料：EleutherAI lm-evaluation-harness & LiveCodeBench (https://github.com/EleutherAI/lm-evaluation-harness)
+  - 闭环产出标准：实现 N-gram + MinHash 训练集去污染检查脚本，能区分真实泛化涨分与测试集泄漏刷榜
+  - 学习笔记：没有可信评测和去污染，一切预训练消融与后训练调参都是在噪声里猜硬币。
+
+### 评测与系统 · 阶段 2：高效推理引擎 (vLLM/SGLang/KV压缩/量化)
+
+- [ ] **[Inference & Serving]** 吃透现代推理引擎内核：PagedAttention、RadixAttention Prefix Cache 与 Continuous Batching *(掌握度: 0/5)*
+  - 核心资料：vLLM & SGLang 架构论文与源码 (https://github.com/vllm-project/vllm)
+  - 闭环产出标准：在 H20 上实测开启 Prefix Caching 前后，GRPO 同一 Prompt 采样 G=16 条轨迹的吞吐提升倍数
+  - 学习笔记：GRPO 对同一道题并发生成 8-16 条回答，共享同一个长 Prompt 前缀，Prefix Caching 直接省掉重复 Prefill！
+
+- [ ] **[Inference & Serving]** 掌握模型量化与投机解码：FP8 / AWQ / GPTQ 权重量化、KV Cache 量化与 MTP 投机采样 *(掌握度: 0/5)*
+  - 核心资料：DeepSeek MTP Speculative Decoding & TensorRT-LLM / vLLM FP8 (https://github.com/sgl-project/sglang)
+  - 闭环产出标准：对比 BF16 vs W8A8-FP8 vs W4A16 在数学推理长思维链任务上的精度无损边界（特别注意长 CoT 对量化的敏感性）
+
+### 评测与系统 · 阶段 3：代码/工具可验证沙箱与数据回流飞轮
+
+- [ ] **[Eval & Flywheel]** 搭建安全隔离的代码执行沙箱（Verifier Harness）与失败案例（Badcase）合成回流飞轮 *(掌握度: 0/5)*
+  - 核心资料：SandboxFusion / Docker Code Judge & MCP Tool Protocol (https://github.com/bytedance/SandboxFusion)
+  - 闭环产出标准：实现高并发带超时与内存限制的 Python 判题器，为 RLVR 提供毫秒级无副作用的 0/1 奖励返回
+
+### 评测与系统 · 阶段 4：安全对齐、红队防注入与可解释性
+
+- [ ] **[Safety & Interp]** 长程 Agent 安全边界控制、防间接提示词注入（Indirect Prompt Injection）与 SAE 可解释性入门 *(掌握度: 0/5)*
+  - 核心资料：Anthropic / OpenAI System Cards & Gemma Scope (Sparse Autoencoders) (https://www.anthropic.com/research)
+  - 闭环产出标准：理解指令层级（Instruction Hierarchy）对齐训练，解决高自主性 Agent 忽略外部网页恶意注入与越界操作问题
+
+## 赛道：④ 高阶选修：多模态 · 底层算子 · 记忆RAG · 剪枝压缩
+
+### 高阶选修 · 方向 1（横向）：原生多模态统一建模（视觉 · 语音 · 视频 · GUI）
+
+- [ ] **[Multimodal]** 从拼接式 VLM 到原生 Any-to-Any 全模态架构：动态分辨率 ViT/NaViT、音频 Codec Token 与混合流预训练 *(掌握度: 0/5)*
+  - 核心资料：Qwen2.5-VL / Qwen3-Omni 技术报告 & Gemini 4 Live 架构解析 (https://huggingface.co/Qwen)
+  - 闭环产出标准：理清『后期视觉 Adapter 拼接』与『从头原生图文音视频混合 Token 流预训练』在跨模态推理与实时语音延迟上的本质差异
+  - 学习笔记：主干通关后按需解锁：重点关注三维时空位置编码（M-RoPE）与屏幕 GUI Computer-Use 后训练。
+
+- [ ] **[Multimodal]** 多模态强化学习与 GUI 视觉操作 Agent（防视觉幻觉与屏幕坐标级 Grounding RL） *(掌握度: 0/5)*
+  - 核心资料：UI-TARS / Qwen-VL Computer-Use & Multimodal RLVR Papers (https://arxiv.org/)
+  - 闭环产出标准：理解如何用边界框 IoU 与界面状态变化作为可验证规则奖励训练视觉 GUI 操作模型
+
+### 高阶选修 · 方向 2（向下）：AI 芯片微架构与 Triton/CUDA/XPU 融合算子
+
+- [ ] **[Kernels & Hardware]** 吃透 GPU / XPU 存储层次（HBM → L2 → 片上 SRAM）与 FlashAttention IO-Aware Tiling 物理本质 *(掌握度: 0/5)*
+  - 核心资料：FlashAttention-2/3 原论文 & Stanford CS336 Kernel 章节 (https://github.com/Dao-AILab/flash-attention)
+  - 闭环产出标准：能推算算术强度拐点（H20 ~37 FLOPs/Byte vs P800 ~144 FLOPs/Byte），判断任意算子是 Compute-Bound 还是 Memory-Bound
+  - 学习笔记：H20 算术强度拐点极低（37），天然吃满带宽；P800 拐点较高（144），需要更大 Tile / Batch 才能吃满 345 TF 算力！
+
+- [ ] **[Kernels & Hardware]** 使用 OpenAI Triton 手写大模型三大必考融合算子：Fused RMSNorm、Fused SwiGLU 与 Chunked Cross-Entropy *(掌握度: 0/5)*
+  - 核心资料：Triton Tutorials & Liger-Kernel 开源算子库源码 (https://github.com/linkedin/Liger-Kernel)
+  - 闭环产出标准：在单张 H20 上用 Liger-Kernel / 自写 Triton 算子消除 15万大词表 Logits 峰值显存，实测显存节省 >40%
+
+### 高阶选修 · 方向 3（向上）：长程记忆工程、Agentic RAG 与测试时算力扩展
+
+- [ ] **[Memory & Agentic RAG]** 长程工作记忆压缩（Context Compaction）、外部记忆与强化学习驱动的 Agentic RAG（Search-R1） *(掌握度: 0/5)*
+  - 核心资料：Search-R1 / DeepResearch Agent Papers & Anthropic Context Engineering Guide (https://www.anthropic.com/engineering)
+  - 闭环产出标准：对比传统静态向量检索拼接 vs 模型在思维链中自主发出 `<search>` 多跳检索与冲突证据核验的准确率差异
+
+- [ ] **[Memory & Agentic RAG]** 测试时算力扩展（Test-Time Compute Scaling）：并行采样、过程奖励模型（PRM）与生成-验证协同 *(掌握度: 0/5)*
+  - 核心资料：Scaling LLM Test-Time Compute Optimally & Math-Shepherd / PRM800K (https://arxiv.org/)
+  - 闭环产出标准：实验对比固定推理 FLOPs 预算下『小模型 Best-of-N + Verifier』与『大模型单次解码』的性价比交叉点
+
+### 高阶选修 · 方向 4（落地）：结构化剪枝蒸馏、极限低比特 QAT 与模型融合
+
+- [ ] **[Compression & Merging]** 从大模型裁剪出最强小模型：结构化宽度/深度剪枝 + 在线 Logits 蒸馏（NVIDIA Minitron 路线） *(掌握度: 0/5)*
+  - 核心资料：NVIDIA Minitron Pruning & Distillation Technical Report (https://arxiv.org/)
+  - 闭环产出标准：掌握重要性打分剪枝 + 少量 Token 蒸馏恢复法，理解为何比从零预训练同尺寸小模型省数倍算力
+
+- [ ] **[Compression & Merging]** 量化感知训练（QAT 4-bit/2-bit）、端侧部署（Muse Glimmer / Gemma）与权重空间模型融合（Model Merging） *(掌握度: 0/5)*
+  - 核心资料：MergeKit (TIES / DARE / SLERP) & TorchAO QAT 文档 (https://github.com/arcee-ai/mergekit)
+  - 闭环产出标准：用 MergeKit 将同一基座衍生出的『数学强化微调版』与『代码/通用微调版』在权重空间无训融合并测保留率

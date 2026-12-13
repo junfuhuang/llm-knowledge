@@ -1,7 +1,11 @@
 # -*- coding: utf-8 -*-
 """
-SQLite Database Layer & Closed-Loop Workflow Operations.
-Compatible with Python 3.6+ standard library (zero external dependencies).
+SQLite Database Layer & Full-Lifecycle Closed-Loop Workflow Operations.
+Supports 3 core tracks:
+  - pretrain   : 预训练与 Mid-training
+  - posttrain  : 后训练 (SFT / DPO / GRPO RLVR / Agentic RL / 蒸馏)
+  - eval_infer : 科学评测防污染、高效推理引擎与 Agent 沙箱系统
+Includes non-destructive in-place schema migration for existing SQLite databases.
 """
 
 import os
@@ -15,6 +19,13 @@ SCHEMA_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schema.s
 DEFAULT_DB_PATH = os.path.join(BASE_DIR, "data", "pretrain_hub.db")
 
 _DB_LOCK = threading.RLock()
+
+TRACK_LABELS = {
+    "pretrain": "① 预训练 & Mid-training [核心主干]",
+    "posttrain": "② 后训练 & 强化学习 (SFT/DPO/GRPO) [核心主干]",
+    "eval_infer": "③ 评测防污染 · 推理加速 · Agent沙箱 [核心主干]",
+    "frontier_ext": "④ 高阶选修：多模态 · 底层算子 · 记忆RAG · 剪枝压缩",
+}
 
 
 def now_iso():
@@ -43,12 +54,27 @@ class PretrainDatabase(object):
         conn.execute("PRAGMA journal_mode = WAL;")
         return conn
 
+    def _migrate_existing_tables(self, conn):
+        """Non-destructively add `track` column to existing v1 tables before creating v2 indexes."""
+        for tbl in ("roadmap_items", "tech_reports", "experiments", "signal_inbox"):
+            exists = conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (tbl,)
+            ).fetchone()
+            if not exists:
+                continue
+            cols = [r["name"] for r in conn.execute("PRAGMA table_info(%s)" % tbl).fetchall()]
+            if "track" not in cols:
+                conn.execute(
+                    "ALTER TABLE %s ADD COLUMN track TEXT NOT NULL DEFAULT 'pretrain'" % tbl
+                )
+
     def init_schema(self):
         with _DB_LOCK:
             with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
                 schema_sql = f.read()
             conn = self.connect()
             try:
+                self._migrate_existing_tables(conn)
                 conn.executescript(schema_sql)
                 conn.commit()
             finally:
@@ -59,6 +85,16 @@ class PretrainDatabase(object):
         try:
             row = conn.execute("SELECT COUNT(*) AS cnt FROM roadmap_items").fetchone()
             return (row["cnt"] == 0)
+        finally:
+            conn.close()
+
+    def has_track_data(self, track):
+        conn = self.connect()
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM roadmap_items WHERE track = ?", (track,)
+            ).fetchone()
+            return (row["cnt"] or 0) > 0
         finally:
             conn.close()
 
@@ -75,39 +111,72 @@ class PretrainDatabase(object):
     def get_dashboard(self):
         conn = self.connect()
         try:
-            roadmap_rows = conn.execute("SELECT stage, stage_name, pillar, status, mastery_level FROM roadmap_items").fetchall()
+            roadmap_rows = conn.execute(
+                "SELECT track, stage, stage_name, pillar, status, mastery_level FROM roadmap_items"
+            ).fetchall()
             total_tasks = len(roadmap_rows)
             done_tasks = sum(1 for r in roadmap_rows if r["status"] == "done")
             in_prog_tasks = sum(1 for r in roadmap_rows if r["status"] == "in_progress")
+
+            tracks_summary = {}
+            for trk, label in TRACK_LABELS.items():
+                t_rows = [r for r in roadmap_rows if r["track"] == trk]
+                t_done = sum(1 for r in t_rows if r["status"] == "done")
+                t_in_prog = sum(1 for r in t_rows if r["status"] == "in_progress")
+                rep_cnt = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM tech_reports WHERE track = ?", (trk,)
+                ).fetchone()["cnt"]
+                exp_cnt = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM experiments WHERE track = ?", (trk,)
+                ).fetchone()["cnt"]
+                tracks_summary[trk] = {
+                    "track": trk,
+                    "label": label,
+                    "roadmap_total": len(t_rows),
+                    "roadmap_done": t_done,
+                    "roadmap_in_progress": t_in_prog,
+                    "progress_pct": round((t_done * 100.0 / len(t_rows)), 1) if t_rows else 0.0,
+                    "reports_count": rep_cnt,
+                    "experiments_count": exp_cnt,
+                }
 
             stages_summary = {}
             for s in (1, 2, 3, 4):
                 s_rows = [r for r in roadmap_rows if r["stage"] == s]
                 s_done = sum(1 for r in s_rows if r["status"] == "done")
-                s_name = s_rows[0]["stage_name"] if s_rows else "Stage %d" % s
+                stage_titles = {
+                    1: "Stage 1 · 基础原理与冷启动打底 (Pretrain手写组件 / SFT指令微调 / 评测基准)",
+                    2: "Stage 2 · 数据与对齐核心 (FineWeb&消融 / DPO偏好对齐 / 推理引擎KV优化)",
+                    3: "Stage 3 · 规模化与强化学习核心 (5D分布式并行 / GRPO可验证RL / Agent沙箱)",
+                    4: "Stage 4 · 前沿融合与闭环飞轮 (Mid-training / Agentic RL&在线蒸馏 / 安全红队)",
+                }
                 stages_summary[str(s)] = {
                     "stage": s,
-                    "stage_name": s_name,
+                    "stage_name": stage_titles[s],
                     "total": len(s_rows),
                     "done": s_done,
                     "progress_pct": round((s_done * 100.0 / len(s_rows)), 1) if s_rows else 0.0,
                 }
 
-            pillars = ["Architecture", "Data", "Optimization", "Infra", "Mid-training"]
-            pillar_stats = []
-            for p in pillars:
-                p_rows = [r for r in roadmap_rows if r["pillar"] == p]
-                p_done = sum(1 for r in p_rows if r["status"] == "done")
-                avg_mastery = (
-                    round(sum(r["mastery_level"] for r in p_rows) / float(len(p_rows)), 2)
-                    if p_rows else 0.0
-                )
-                pillar_stats.append({
-                    "pillar": p,
-                    "total": len(p_rows),
-                    "done": p_done,
-                    "avg_mastery": avg_mastery,
-                })
+            pillar_rows = conn.execute(
+                """
+                SELECT pillar, COUNT(*) AS total,
+                       SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) AS done,
+                       AVG(mastery_level) AS avg_mastery
+                FROM roadmap_items
+                GROUP BY pillar
+                ORDER BY total DESC, pillar ASC
+                """
+            ).fetchall()
+            pillar_stats = [
+                {
+                    "pillar": r["pillar"],
+                    "total": r["total"],
+                    "done": r["done"] or 0,
+                    "avg_mastery": round(float(r["avg_mastery"] or 0.0), 2),
+                }
+                for r in pillar_rows
+            ]
 
             sig_counts = conn.execute(
                 """
@@ -143,10 +212,11 @@ class PretrainDatabase(object):
             ).fetchone()
 
             recent_events = conn.execute(
-                "SELECT * FROM loop_events ORDER BY id DESC LIMIT 12"
+                "SELECT * FROM loop_events ORDER BY id DESC LIMIT 14"
             ).fetchall()
 
             return {
+                "tracks": tracks_summary,
                 "roadmap": {
                     "total": total_tasks,
                     "done": done_tasks,
@@ -179,11 +249,14 @@ class PretrainDatabase(object):
             conn.close()
 
     # ---------------- 1. Roadmap CRUD ----------------
-    def list_roadmap(self, stage=None, pillar=None, status=None):
+    def list_roadmap(self, track=None, stage=None, pillar=None, status=None):
         conn = self.connect()
         try:
             sql = "SELECT * FROM roadmap_items WHERE 1=1"
             params = []
+            if track:
+                sql += " AND track = ?"
+                params.append(track)
             if stage:
                 sql += " AND stage = ?"
                 params.append(int(stage))
@@ -193,33 +266,50 @@ class PretrainDatabase(object):
             if status:
                 sql += " AND status = ?"
                 params.append(status)
-            sql += " ORDER BY stage ASC, sort_order ASC, id ASC"
+            sql += " ORDER BY CASE track WHEN 'pretrain' THEN 0 WHEN 'posttrain' THEN 1 WHEN 'eval_infer' THEN 2 ELSE 3 END, stage ASC, sort_order ASC, id ASC"
             return conn.execute(sql, tuple(params)).fetchall()
         finally:
             conn.close()
 
+    def _default_stage_name(self, track, stage):
+        names = {
+            ("pretrain", 1): "预训练 · 阶段 1：理论与极简代码打底",
+            ("pretrain", 2): "预训练 · 阶段 2：数据工程与炼丹消融直觉",
+            ("pretrain", 3): "预训练 · 阶段 3：超大规模分布式并行系统",
+            ("pretrain", 4): "预训练 · 阶段 4：Mid-training 与前沿闭环沉淀",
+            ("posttrain", 1): "后训练 · 阶段 1：SFT 指令微调与长思维链冷启动",
+            ("posttrain", 2): "后训练 · 阶段 2：DPO / 在线偏好对齐与防坍塌",
+            ("posttrain", 3): "后训练 · 阶段 3：可验证奖励强化学习 (GRPO / DAPO / verl)",
+            ("posttrain", 4): "后训练 · 阶段 4：多步沙箱 Agentic RL 与在线策略蒸馏",
+            ("eval_infer", 1): "评测与系统 · 阶段 1：科学评测基准构建与训练集去污染",
+            ("eval_infer", 2): "评测与系统 · 阶段 2：高效推理引擎 (vLLM/SGLang/KV压缩/量化)",
+            ("eval_infer", 3): "评测与系统 · 阶段 3：代码/工具可验证沙箱与数据回流飞轮",
+            ("eval_infer", 4): "评测与系统 · 阶段 4：安全对齐、红队防注入与可解释性",
+            ("frontier_ext", 1): "高阶选修 · 方向 1（横向）：原生多模态统一建模（视觉 · 语音 · 视频 · GUI）",
+            ("frontier_ext", 2): "高阶选修 · 方向 2（向下）：AI 芯片微架构与 Triton/CUDA/XPU 融合算子",
+            ("frontier_ext", 3): "高阶选修 · 方向 3（向上）：长程记忆工程、Agentic RAG 与测试时算力扩展",
+            ("frontier_ext", 4): "高阶选修 · 方向 4（落地）：结构化剪枝蒸馏、极限低比特 QAT 与模型融合",
+        }
+        return names.get((track, stage), "%s · 阶段 %d" % (TRACK_LABELS.get(track, track), stage))
+
     def create_roadmap_item(self, payload):
         ts = now_iso()
+        track = payload.get("track", "pretrain")
         stage = int(payload.get("stage", 1))
-        stage_names = {
-            1: "阶段 1：理论与极简代码打底",
-            2: "阶段 2：数据工程与炼丹消融直觉",
-            3: "阶段 3：超大规模分布式并行系统",
-            4: "阶段 4：Mid-training 与前沿闭环沉淀",
-        }
-        stage_name = payload.get("stage_name") or stage_names.get(stage, "阶段 %d" % stage)
+        stage_name = payload.get("stage_name") or self._default_stage_name(track, stage)
         with _DB_LOCK:
             conn = self.connect()
             try:
                 cur = conn.execute(
                     """
                     INSERT INTO roadmap_items (
-                        stage, stage_name, pillar, title, resource_name, resource_url,
+                        track, stage, stage_name, pillar, title, resource_name, resource_url,
                         deliverable, status, mastery_level, study_notes, sort_order,
                         created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
+                        track,
                         stage,
                         stage_name,
                         payload.get("pillar", "Architecture"),
@@ -236,7 +326,7 @@ class PretrainDatabase(object):
                     ),
                 )
                 item_id = cur.lastrowid
-                self.log_event(conn, "milestone_created", "roadmap", item_id, "新增路线图节点：%s" % payload["title"])
+                self.log_event(conn, "milestone_created", "roadmap", item_id, "新增[%s]路线节点：%s" % (track, payload["title"]))
                 conn.commit()
                 return conn.execute("SELECT * FROM roadmap_items WHERE id = ?", (item_id,)).fetchone()
             finally:
@@ -254,15 +344,25 @@ class PretrainDatabase(object):
                 new_mastery = int(payload.get("mastery_level", existing["mastery_level"]))
                 if new_status == "done" and new_mastery == 0 and "mastery_level" not in payload:
                     new_mastery = 4
+                new_track = payload.get("track", existing["track"])
+                new_stage = int(payload.get("stage", existing["stage"]))
+                new_stage_name = payload.get("stage_name") or (
+                    self._default_stage_name(new_track, new_stage)
+                    if (new_track != existing["track"] or new_stage != existing["stage"])
+                    else existing["stage_name"]
+                )
                 conn.execute(
                     """
                     UPDATE roadmap_items
-                    SET title = ?, pillar = ?, resource_name = ?, resource_url = ?,
-                        deliverable = ?, status = ?, mastery_level = ?, study_notes = ?,
-                        updated_at = ?
+                    SET track = ?, stage = ?, stage_name = ?, title = ?, pillar = ?,
+                        resource_name = ?, resource_url = ?, deliverable = ?, status = ?,
+                        mastery_level = ?, study_notes = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
+                        new_track,
+                        new_stage,
+                        new_stage_name,
                         payload.get("title", existing["title"]),
                         payload.get("pillar", existing["pillar"]),
                         payload.get("resource_name", existing["resource_name"]),
@@ -293,11 +393,14 @@ class PretrainDatabase(object):
                 conn.close()
 
     # ---------------- 2. Tech Reports (6-Dimension Matrix) CRUD ----------------
-    def list_reports(self, openness_tier=None, query=None):
+    def list_reports(self, track=None, openness_tier=None, query=None):
         conn = self.connect()
         try:
             sql = "SELECT * FROM tech_reports WHERE 1=1"
             params = []
+            if track:
+                sql += " AND track = ?"
+                params.append(track)
             if openness_tier:
                 sql += " AND openness_tier = ?"
                 params.append(openness_tier)
@@ -305,7 +408,7 @@ class PretrainDatabase(object):
                 like_q = "%%%s%%" % query
                 sql += " AND (model_family LIKE ? OR report_title LIKE ? OR dim_architecture LIKE ? OR dim_data_pipeline LIKE ? OR dim_takeaways LIKE ?)"
                 params.extend([like_q, like_q, like_q, like_q, like_q])
-            sql += " ORDER BY id ASC"
+            sql += " ORDER BY CASE track WHEN 'pretrain' THEN 0 WHEN 'posttrain' THEN 1 WHEN 'eval_infer' THEN 2 ELSE 3 END, id ASC"
             return conn.execute(sql, tuple(params)).fetchall()
         finally:
             conn.close()
@@ -325,14 +428,15 @@ class PretrainDatabase(object):
                 cur = conn.execute(
                     """
                     INSERT INTO tech_reports (
-                        model_family, report_title, organization, release_period,
+                        track, model_family, report_title, organization, release_period,
                         openness_tier, source_url, dim_architecture, dim_data_pipeline,
                         dim_optimization_precision, dim_distributed_infra, dim_mid_training,
                         dim_takeaways, reading_status, rating, origin_signal_id,
                         created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
+                        payload.get("track", "pretrain"),
                         payload["model_family"].strip(),
                         payload["report_title"].strip(),
                         payload.get("organization", "").strip(),
@@ -370,13 +474,14 @@ class PretrainDatabase(object):
                 conn.execute(
                     """
                     UPDATE tech_reports
-                    SET model_family = ?, report_title = ?, organization = ?, release_period = ?,
+                    SET track = ?, model_family = ?, report_title = ?, organization = ?, release_period = ?,
                         openness_tier = ?, source_url = ?, dim_architecture = ?, dim_data_pipeline = ?,
                         dim_optimization_precision = ?, dim_distributed_infra = ?, dim_mid_training = ?,
                         dim_takeaways = ?, reading_status = ?, rating = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
+                        payload.get("track", existing["track"]),
                         payload.get("model_family", existing["model_family"]),
                         payload.get("report_title", existing["report_title"]),
                         payload.get("organization", existing["organization"]),
@@ -412,11 +517,14 @@ class PretrainDatabase(object):
                 conn.close()
 
     # ---------------- 3. Signal Inbox & Closed-Loop Promotion ----------------
-    def list_signals(self, triage_status=None, topic_tag=None):
+    def list_signals(self, track=None, triage_status=None, topic_tag=None):
         conn = self.connect()
         try:
             sql = "SELECT * FROM signal_inbox WHERE 1=1"
             params = []
+            if track:
+                sql += " AND track = ?"
+                params.append(track)
             if triage_status:
                 sql += " AND triage_status = ?"
                 params.append(triage_status)
@@ -436,15 +544,16 @@ class PretrainDatabase(object):
                 cur = conn.execute(
                     """
                     INSERT INTO signal_inbox (
-                        title, source_type, source_org, topic_tag, url, published_date,
+                        track, title, source_type, source_org, topic_tag, url, published_date,
                         signal_score, core_signal, triage_status, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
+                        payload.get("track", "pretrain"),
                         payload["title"].strip(),
                         payload.get("source_type", "arXiv"),
                         payload.get("source_org", "Research Community").strip(),
-                        payload.get("topic_tag", "Architecture"),
+                        payload.get("topic_tag", "MoE"),
                         payload.get("url", "").strip(),
                         payload.get("published_date", ts[:10]),
                         int(payload.get("signal_score", 4)),
@@ -472,12 +581,13 @@ class PretrainDatabase(object):
                 conn.execute(
                     """
                     UPDATE signal_inbox
-                    SET title = ?, source_type = ?, source_org = ?, topic_tag = ?,
+                    SET track = ?, title = ?, source_type = ?, source_org = ?, topic_tag = ?,
                         url = ?, published_date = ?, signal_score = ?, core_signal = ?,
                         triage_status = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
+                        payload.get("track", existing.get("track", "pretrain")),
                         payload.get("title", existing["title"]),
                         payload.get("source_type", existing["source_type"]),
                         payload.get("source_org", existing["source_org"]),
@@ -497,10 +607,6 @@ class PretrainDatabase(object):
                 conn.close()
 
     def promote_signal_to_report(self, sig_id):
-        """
-        Closed-loop transition 1:
-        Promote a high-signal item from Tracking Inbox directly into a 6-Dimension Technical Report draft.
-        """
         ts = now_iso()
         with _DB_LOCK:
             conn = self.connect()
@@ -513,28 +619,30 @@ class PretrainDatabase(object):
                     "Open-Tech-Report": "Open-Weights-Report",
                 }
                 openness = tier_map.get(sig["source_type"], "Fully-Open")
+                trk = sig.get("track", "pretrain")
                 cur = conn.execute(
                     """
                     INSERT INTO tech_reports (
-                        model_family, report_title, organization, release_period,
+                        track, model_family, report_title, organization, release_period,
                         openness_tier, source_url, dim_architecture, dim_data_pipeline,
                         dim_optimization_precision, dim_distributed_infra, dim_mid_training,
                         dim_takeaways, reading_status, rating, origin_signal_id,
                         created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
+                        trk,
                         sig["source_org"] + " / " + sig["topic_tag"],
                         sig["title"],
                         sig["source_org"],
                         sig["published_date"] or ts[:7],
                         openness,
                         sig["url"],
-                        "【待精读拆解 - 聚焦方向：%s】\n核心线索：%s" % (sig["topic_tag"], sig["core_signal"]),
-                        "【待拆解】记录预训练 Token 规模、语料过滤与合成配比细节。",
-                        "【待拆解】记录优化器、LR Schedule、低精度（BF16/FP8）与稳定性设置。",
-                        "【待拆解】记录并行拓扑、KV 压缩策略与 MFU 数据。",
-                        "【待拆解】记录长上下文外推、Mid-training 与后训练 RL 衔接方式。",
+                        "【待精读拆解 - 方向：%s】\n核心线索：%s" % (sig["topic_tag"], sig["core_signal"]),
+                        "【待拆解】记录数据构造、轨迹清洗或可验证奖励函数设计。",
+                        "【待拆解】记录损失函数、优化超参、KL/Clip 稳定性与防坍塌技巧。",
+                        "【待拆解】记录训练/推理引擎协同（如 vLLM+FSDP 或并行分片）与吞吐指标。",
+                        "【待拆解】记录冷启动衔接、多阶段过渡或在线蒸馏机制。",
                         "来自追踪管道自动晋升：%s" % sig["core_signal"],
                         "in_progress",
                         sig["signal_score"],
@@ -564,10 +672,6 @@ class PretrainDatabase(object):
                 conn.close()
 
     def promote_signal_to_experiment(self, sig_id):
-        """
-        Closed-loop transition 2:
-        Turn a tracked paper/signal directly into a small-scale ablation experiment plan.
-        """
         ts = now_iso()
         with _DB_LOCK:
             conn = self.connect()
@@ -575,33 +679,40 @@ class PretrainDatabase(object):
                 sig = conn.execute("SELECT * FROM signal_inbox WHERE id = ?", (sig_id,)).fetchone()
                 if not sig:
                     return None
+                trk = sig.get("track", "pretrain")
                 cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM experiments").fetchone()
-                exp_code = "EXP-%03d" % ((cnt_row["cnt"] or 0) + 1)
+                prefix = (
+                    "POST" if trk == "posttrain"
+                    else ("EVAL" if trk == "eval_infer" else ("EXT" if trk == "frontier_ext" else "EXP"))
+                )
+                exp_code = "%s-%03d" % (prefix, (cnt_row["cnt"] or 0) + 1)
+                is_post = (trk in ("posttrain", "eval_infer"))
                 cur = conn.execute(
                     """
                     INSERT INTO experiments (
-                        exp_code, title, stage, hypothesis, model_params_m, active_params_m,
+                        track, exp_code, title, stage, hypothesis, model_params_m, active_params_m,
                         tokens_b, architecture_spec, optimizer_spec, precision_spec,
                         parallel_spec, hardware_spec, est_flops, est_vram_gb,
                         status, pitfall_postmortem, conclusion, related_report_id,
                         created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
+                        trk,
                         exp_code,
-                        "小规模消融验证：%s" % sig["title"],
+                        "单卡验证实验：%s" % sig["title"],
                         2,
-                        "基于前沿信号（%s）设计 124M–350M 对照消融：%s" % (sig["topic_tag"], sig["core_signal"]),
-                        150.0,
-                        150.0,
-                        3.0,
-                        "150M Transformer (%s 对照组)" % sig["topic_tag"],
-                        "AdamW / Muon 对照",
+                        "基于前沿信号（%s）在单张 H20/P800 上设计对照验证：%s" % (sig["topic_tag"], sig["core_signal"]),
+                        1500.0 if is_post else 150.0,
+                        1500.0 if is_post else 150.0,
+                        0.05 if is_post else 3.0,
+                        "Qwen3/OLMo Base (%s)" % sig["topic_tag"] if is_post else "150M Transformer (%s)" % sig["topic_tag"],
+                        "GRPO / AdamW" if is_post else "AdamW / Muon",
                         "BF16",
-                        "DDP / FSDP",
-                        "4x GPU",
-                        "2.70e18 FLOPs",
-                        14.5,
+                        "Single H20/P800 (96GB)",
+                        "1x H20 96GB",
+                        "Rollout + Update",
+                        22.0 if is_post else 14.5,
                         "planned",
                         "",
                         "",
@@ -620,7 +731,7 @@ class PretrainDatabase(object):
                     "promoted_to_exp",
                     "experiment",
                     exp_id,
-                    "闭环转化：信号《%s》已生成消融实验计划 %s" % (sig["title"], exp_code),
+                    "闭环转化：信号《%s》已生成实验计划 %s" % (sig["title"], exp_code),
                 )
                 conn.commit()
                 return {
@@ -640,12 +751,15 @@ class PretrainDatabase(object):
             finally:
                 conn.close()
 
-    # ---------------- 4. Ablation Experiments CRUD ----------------
-    def list_experiments(self, status=None):
+    # ---------------- 4. Ablation & RL Experiments CRUD ----------------
+    def list_experiments(self, track=None, status=None):
         conn = self.connect()
         try:
             sql = "SELECT * FROM experiments WHERE 1=1"
             params = []
+            if track:
+                sql += " AND track = ?"
+                params.append(track)
             if status:
                 sql += " AND status = ?"
                 params.append(status)
@@ -656,11 +770,16 @@ class PretrainDatabase(object):
 
     def create_experiment(self, payload):
         ts = now_iso()
+        trk = payload.get("track", "pretrain")
         with _DB_LOCK:
             conn = self.connect()
             try:
                 cnt_row = conn.execute("SELECT COUNT(*) AS cnt FROM experiments").fetchone()
-                exp_code = payload.get("exp_code") or ("EXP-%03d" % ((cnt_row["cnt"] or 0) + 1))
+                prefix = (
+                    "POST" if trk == "posttrain"
+                    else ("EVAL" if trk == "eval_infer" else ("EXT" if trk == "frontier_ext" else "EXP"))
+                )
+                exp_code = payload.get("exp_code") or ("%s-%03d" % (prefix, (cnt_row["cnt"] or 0) + 1))
                 val_loss = payload.get("val_loss")
                 val_loss = float(val_loss) if val_loss not in (None, "") else None
                 achieved_mfu = payload.get("achieved_mfu")
@@ -669,14 +788,15 @@ class PretrainDatabase(object):
                 cur = conn.execute(
                     """
                     INSERT INTO experiments (
-                        exp_code, title, stage, hypothesis, model_params_m, active_params_m,
+                        track, exp_code, title, stage, hypothesis, model_params_m, active_params_m,
                         tokens_b, architecture_spec, optimizer_spec, precision_spec,
                         parallel_spec, hardware_spec, est_flops, est_vram_gb,
                         val_loss, achieved_mfu, status, pitfall_postmortem, conclusion,
                         related_report_id, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
+                        trk,
                         exp_code,
                         payload["title"].strip(),
                         int(payload.get("stage", 2)),
@@ -687,8 +807,8 @@ class PretrainDatabase(object):
                         payload.get("architecture_spec", "Dense Transformer"),
                         payload.get("optimizer_spec", "AdamW"),
                         payload.get("precision_spec", "BF16"),
-                        payload.get("parallel_spec", "DDP"),
-                        payload.get("hardware_spec", "8x GPU"),
+                        payload.get("parallel_spec", "Single-GPU"),
+                        payload.get("hardware_spec", "1x H20 96GB"),
                         payload.get("est_flops", ""),
                         float(payload.get("est_vram_gb", 0.0)),
                         val_loss,
@@ -702,7 +822,7 @@ class PretrainDatabase(object):
                     ),
                 )
                 exp_id = cur.lastrowid
-                self.log_event(conn, "exp_created", "experiment", exp_id, "创建预训练消融实验 %s：%s" % (exp_code, payload["title"]))
+                self.log_event(conn, "exp_created", "experiment", exp_id, "创建[%s]实验 %s：%s" % (trk, exp_code, payload["title"]))
                 conn.commit()
                 return conn.execute("SELECT * FROM experiments WHERE id = ?", (exp_id,)).fetchone()
             finally:
@@ -725,7 +845,7 @@ class PretrainDatabase(object):
                 conn.execute(
                     """
                     UPDATE experiments
-                    SET title = ?, stage = ?, hypothesis = ?, model_params_m = ?, active_params_m = ?,
+                    SET track = ?, title = ?, stage = ?, hypothesis = ?, model_params_m = ?, active_params_m = ?,
                         tokens_b = ?, architecture_spec = ?, optimizer_spec = ?, precision_spec = ?,
                         parallel_spec = ?, hardware_spec = ?, est_flops = ?, est_vram_gb = ?,
                         val_loss = ?, achieved_mfu = ?, status = ?, pitfall_postmortem = ?,
@@ -733,6 +853,7 @@ class PretrainDatabase(object):
                     WHERE id = ?
                     """,
                     (
+                        payload.get("track", existing.get("track", "pretrain")),
                         payload.get("title", existing["title"]),
                         int(payload.get("stage", existing["stage"])),
                         payload.get("hypothesis", existing["hypothesis"]),

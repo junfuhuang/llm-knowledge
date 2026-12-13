@@ -1,12 +1,22 @@
-# LLM Knowledge & Research Hub
+# LLM Knowledge & Full-Lifecycle Research Hub
 
-系统化学习、拆解与实验验证大语言模型（LLM）核心技术的知识与工程仓库。
+系统化学习、拆解与实验验证大语言模型（LLM）全栈核心技术的知识与工程仓库。
 
-## 核心子项目
+## 核心工程系统
 
-### 1. [pretrain-closed-loop](./pretrain-closed-loop) — 大模型预训练系统学习与研究闭环工作台
-面向「体系化打底 → 前沿技术报告 6 维横向拆解 → 高信噪比持续追踪 → 单卡/按需借卡（H20 / 昆仑芯 P800）小规模炼丹实验 → Git Markdown 结构化沉淀」的全栈闭环系统：
+### [pretrain-closed-loop](./pretrain-closed-loop) — 大模型 100% 全景闭环学习与研究工作台
 
-- **[系统说明与启动指南](./pretrain-closed-loop/README.md)**：Python 零依赖多线程 REST 后端 + SQLite 数据库 + 无外部 CDN 前端工作台
-- **[结构化知识沉淀库 (Knowledge Vault)](./pretrain-closed-loop/knowledge-vault/README.md)**：由 SQLite 自动导出的四阶段学习路线图、6 维前沿模型横向对比大表、实验与 Loss Spike 复盘日志
-- **[H20 / P800 按需借卡单文件预训练实战套件](./pretrain-closed-loop/starter-kit/README.md)**：含手写 Byte-Level BPE 分词器、`6ND` 借卡时间核算器、现代 Transformer (`RoPE/RMSNorm/SwiGLU/GQA/QK-Norm`)、`Muon` 优化器、`WSD` 退火与 15 分钟防回收原子断点续训
+采用 **「三大核心主干（优先死磕） + 第四大高阶扩展版图（零盲区备查）」** 架构的全栈闭环工作台（Python 零外部依赖多线程 REST 后端 + SQLite 数据库 + 无外部 CDN 前端工作台 + Git Markdown 自动导出）：
+
+1. **核心主干 ①：预训练 & Mid-training**（分词器、现代 Attention/MoE、万亿数据清洗、Muon/FP8、5D 并行、Mid-training 退火）
+2. **核心主干 ②：后训练 & 强化学习**（Loss-Masked SFT 冷启动、On-Policy DPO、GRPO/DAPO 可验证强化学习、`verl` 训推解耦、Agentic RL 与在线蒸馏）
+3. **核心主干 ③：科学评测 · 高效推理 · Agent 沙箱**（去污染防刷榜评测、`vLLM/SGLang` PagedAttention & Prefix Cache、FP8/低比特量化、代码执行沙箱与防注入安全）
+4. **高阶选修 ④：全景进阶版图**（横向：原生多模态音视频/GUI ｜ 向下：GPU/XPU 微架构与 Triton 融合算子 ｜ 向上：记忆压缩与 Agentic RAG ｜ 落地：Minitron 剪枝蒸馏与模型融合）
+
+#### 快速入口
+- **[系统架构与启动指南](./pretrain-closed-loop/README.md)**（`./start.sh 8080` 一键启动工作台）
+- **[结构化 Markdown 知识沉淀库 (Knowledge Vault)](./pretrain-closed-loop/knowledge-vault/README.md)**（路线图、13 篇前沿报告 6 维横向对比大表、实验与踩坑账本）
+- **[H20 / 昆仑芯 P800 按需借卡单文件实战套件 (Starter Kit)](./pretrain-closed-loop/starter-kit/README.md)**：
+  - [`prepare_data.py`](./pretrain-closed-loop/starter-kit/prepare_data.py)：零依赖手写 Byte-Level BPE 分词器与二进制语料分片打包
+  - [`pretrain.py`](./pretrain-closed-loop/starter-kit/pretrain.py)：现代预训练主程序（含 `RoPE/RMSNorm/SwiGLU/GQA/QK-Norm`、内置 `Muon`、`WSD` 退火与 15 分钟防回收断点续训）
+  - [`posttrain_grpo.py`](./pretrain-closed-loop/starter-kit/posttrain_grpo.py)：从零手写纯 PyTorch 后训练主程序（`Assistant-Only SFT 冷启动` + `GRPO / DAPO Clip-Higher 可验证强化学习`）

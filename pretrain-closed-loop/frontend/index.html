@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>LLM 预训练深度学习与研究闭环系统</title>
+  <title>LLM 全栈技术深度学习与研究闭环工作台</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -11,21 +11,21 @@
     <!-- Left Navigation Sidebar -->
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-badge">LP</div>
+        <div class="brand-badge">LF</div>
         <div>
-          <h1 class="brand-title">Pretrain Loop</h1>
-          <p class="brand-sub">大模型预训练系统学习闭环台</p>
+          <h1 class="brand-title">LLM Full-Loop</h1>
+          <p class="brand-sub">预训练 · 后训练RL · 评测与推理闭环</p>
         </div>
       </div>
 
       <nav class="nav-menu" id="navMenu">
         <button class="nav-btn active" data-tab="dashboard">
           <span class="nav-index">00</span>
-          <span class="nav-text">闭环总览仪表盘</span>
+          <span class="nav-text">全栈闭环总览</span>
         </button>
         <button class="nav-btn" data-tab="roadmap">
           <span class="nav-index">01</span>
-          <span class="nav-text">四阶段打底路线图</span>
+          <span class="nav-text">分赛道打底路线图</span>
           <span class="nav-pill" id="badgeRoadmap">0%</span>
         </button>
         <button class="nav-btn" data-tab="reports">
@@ -40,40 +40,55 @@
         </button>
         <button class="nav-btn" data-tab="lab">
           <span class="nav-index">04</span>
-          <span class="nav-text">炼丹实验 & 算力推演</span>
+          <span class="nav-text">炼丹/RL实验 & 推演器</span>
           <span class="nav-pill" id="badgeLab">0</span>
         </button>
       </nav>
 
       <div class="sidebar-footer">
         <div class="loop-mini-hint">
-          <strong>四线闭环法则</strong>
-          <p>捕获前沿信号 → 体系打底消化 → 6维横向拆解 → 小规模消融验证 → 导出 Git 沉淀</p>
+          <strong>大模型全栈四大拼图</strong>
+          <p>① 预训练铸底座 → ② 后训练(SFT/GRPO)激推理 → ③ 科学评测防污染 → ④ 推理引擎提吞吐</p>
         </div>
         <button class="btn btn-primary btn-block" id="btnExportVault">
-          导出 Markdown 知识库 (Git)
+          导出全栈 Markdown 知识库 (Git)
         </button>
-        <div class="db-status" id="dbStatusText">SQLite 已连接</div>
+        <div class="db-status" id="dbStatusText">SQLite 全栈库已连接</div>
       </div>
     </aside>
 
     <!-- Main Content Area -->
     <main class="main-area">
-      <!-- Top Header -->
+      <!-- Top Header + Global Track Filter -->
       <header class="topbar">
         <div>
-          <h2 id="pageTitle">闭环总览仪表盘</h2>
-          <p class="page-subtitle" id="pageSubtitle">打底课程 · 开源技术报告 · 闭源反向信号 · 小规模消融实验 · Git 归档</p>
+          <h2 id="pageTitle">全栈闭环总览</h2>
+          <p class="page-subtitle" id="pageSubtitle">预训练底座 · 后训练强化学习 (SFT/DPO/GRPO) · 科学评测防污染 · 高效推理与沙箱系统</p>
         </div>
-        <div class="topbar-actions" id="topbarActions"></div>
+        <div class="filter-group" id="globalTrackBar">
+          <button class="chip active" data-track="">全景总图 (All)</button>
+          <button class="chip" data-track="pretrain">① 预训练 [主干]</button>
+          <button class="chip" data-track="posttrain">② 后训练 RL [主干]</button>
+          <button class="chip" data-track="eval_infer">③ 评测与推理 [主干]</button>
+          <button class="chip" data-track="frontier_ext">④ 高阶选修 (多模态/算子/记忆/压缩)</button>
+        </div>
       </header>
 
       <!-- Tab 0: Dashboard -->
       <section class="tab-panel active" id="panel-dashboard">
+        <!-- 3-Track Full-Lifecycle Panorama -->
+        <div class="card">
+          <div class="card-header">
+            <h3>大模型 100% 零盲区全景地图（建议策略：前 1–2 个月集中死磕 ①②③ 核心主干，主干打通后再按方向解锁 ④）</h3>
+            <span class="tag tag-green">全景四大赛道已铺齐</span>
+          </div>
+          <div class="grid-2col" id="tracksOverviewGrid"></div>
+        </div>
+
         <!-- Closed-Loop Interactive Flow Banner -->
         <div class="card loop-flow-card">
           <div class="card-header">
-            <h3>预训练研究五步闭环引擎（点击任意环节直达工作区）</h3>
+            <h3>五步研究闭环引擎（点击任意环节直达工作区）</h3>
             <span class="tag tag-blue">实时 SQLite 驱动</span>
           </div>
           <div class="loop-flow-grid" id="loopFlowGrid"></div>
@@ -82,7 +97,7 @@
         <div class="grid-2col">
           <div class="card">
             <div class="card-header">
-              <h3>四阶段实操路线进度</h3>
+              <h3>跨赛道四阶段通关进度</h3>
               <button class="btn btn-ghost btn-sm" data-goto="roadmap">进入路线图 →</button>
             </div>
             <div id="stageProgressList" class="stage-progress-list"></div>
@@ -90,8 +105,8 @@
 
           <div class="card">
             <div class="card-header">
-              <h3>预训练五大核心支柱掌握度</h3>
-              <span class="muted-text">Architecture / Data / Optimization / Infra / Mid-training</span>
+              <h3>全栈能力支柱掌握度分布</h3>
+              <span class="muted-text">架构 / 数据 / 优化 / SFT&对齐 / RLVR / 评测飞轮 / 推理系统</span>
             </div>
             <div id="pillarStatsList" class="pillar-stats-list"></div>
           </div>
@@ -106,24 +121,33 @@
         </div>
       </section>
 
-      <!-- Tab 1: 4-Stage Roadmap -->
+      <!-- Tab 1: Multi-Track 4-Stage Roadmap -->
       <section class="tab-panel" id="panel-roadmap">
         <div class="filter-bar">
           <div class="filter-group" id="roadmapStageFilters">
             <button class="chip active" data-stage="">全部阶段</button>
-            <button class="chip" data-stage="1">阶段1：理论+极简代码</button>
-            <button class="chip" data-stage="2">阶段2：数据+消融直觉</button>
-            <button class="chip" data-stage="3">阶段3：分布式系统并行</button>
-            <button class="chip" data-stage="4">阶段4：Mid-training与沉淀</button>
+            <button class="chip" data-stage="1">Stage 1：原理与冷启动</button>
+            <button class="chip" data-stage="2">Stage 2：数据/DPO/推理内核</button>
+            <button class="chip" data-stage="3">Stage 3：分布式/GRPO/沙箱</button>
+            <button class="chip" data-stage="4">Stage 4：Mid-train/Agentic RL/安全</button>
           </div>
           <div class="filter-right">
             <select id="roadmapPillarFilter" class="input-select">
-              <option value="">全部支柱</option>
-              <option value="Architecture">Architecture (架构)</option>
-              <option value="Data">Data (数据工程)</option>
+              <option value="">全部能力支柱</option>
+              <option value="Architecture">Architecture (模型架构)</option>
+              <option value="Data">Data (数据与合成语料)</option>
               <option value="Optimization">Optimization (优化与稳定性)</option>
-              <option value="Infra">Infra (分布式系统)</option>
-              <option value="Mid-training">Mid-training (中期衔接)</option>
+              <option value="Infra">Infra (分布式与训推框架)</option>
+              <option value="Mid-training">Mid-training (中期退火衔接)</option>
+              <option value="Alignment & SFT">Alignment & SFT (微调与偏好)</option>
+              <option value="RLVR & Agentic">RLVR & Agentic (可验证RL与蒸馏)</option>
+              <option value="Eval & Flywheel">Eval & Flywheel (评测去污染与沙箱)</option>
+              <option value="Inference & Serving">Inference & Serving (推理与量化)</option>
+              <option value="Safety & Interp">Safety & Interp (安全防注入与可解释)</option>
+              <option value="Multimodal">Multimodal (原生多模态与GUI)</option>
+              <option value="Kernels & Hardware">Kernels & Hardware (芯片架构与Triton算子)</option>
+              <option value="Memory & Agentic RAG">Memory & Agentic RAG (长程记忆与检索RL)</option>
+              <option value="Compression & Merging">Compression & Merging (剪枝蒸馏与模型融合)</option>
             </select>
             <button class="btn btn-primary" id="btnNewRoadmap">+ 新增学习节点</button>
           </div>
@@ -139,11 +163,11 @@
             <button class="chip" id="viewModeMatrix">6 维横向对比矩阵</button>
           </div>
           <div class="filter-right">
-            <input type="text" id="reportSearchInput" class="input-text" placeholder="搜索模型、MLA、FP8、Hybrid Attention..." />
+            <input type="text" id="reportSearchInput" class="input-text" placeholder="搜索 GRPO、DAPO、TÜLU 3、MLA、vLLM..." />
             <select id="reportTierFilter" class="input-select">
               <option value="">全部开放层级</option>
-              <option value="Fully-Open">100% 全透明开源 (如 OLMo)</option>
-              <option value="Open-Weights-Report">开放权重技术报告 (DeepSeek/Qwen)</option>
+              <option value="Fully-Open">100% 全透明开源 (OLMo / TÜLU 3 / DAPO)</option>
+              <option value="Open-Weights-Report">开放权重技术报告 (DeepSeek / Qwen)</option>
               <option value="Closed-System-Card">闭源 System/Model Card 反向信号</option>
             </select>
             <button class="btn btn-primary" id="btnNewReport">+ 新建 6 维精读</button>
@@ -158,7 +182,7 @@
       <section class="tab-panel" id="panel-signals">
         <div class="callout-banner">
           <div>
-            <strong>闭环分拣机制：</strong>日常从 arXiv (<code>cs.CL/cs.LG/cs.DC</code>)、MLSys/顶会、开源团队博客及闭源 System Card 捕获线索后，不要停留在收藏夹——高价值条目直接一键<strong>「晋升为 6 维精读卡片」</strong>或<strong>「转化为小规模消融实验」</strong>。
+            <strong>全栈信号闭环分拣：</strong>无论是预训练（MoE/Muon/FP8）、后训练（GRPO/DAPO/在线蒸馏）还是评测推理（vLLM Rollout/去污染），高信噪比条目直接一键<strong>「晋升为 6 维精读卡片」</strong>或<strong>「转化为单卡验证实验」</strong>。
           </div>
           <button class="btn btn-primary" id="btnNewSignal">+ 录入新追踪信号</button>
         </div>
@@ -170,45 +194,90 @@
             <button class="chip" data-status="reading">研读中</button>
             <button class="chip" data-status="promoted">已闭环转化</button>
           </div>
-          <div class="filter-right">
-            <select id="signalTopicFilter" class="input-select">
-              <option value="">全部追踪主题</option>
-              <option value="MoE">MoE 架构与负载均衡</option>
-              <option value="Hybrid-Attention">线性/稀疏/混合注意力</option>
-              <option value="Optimizer/FP8">Muon优化器 & FP8低精度</option>
-              <option value="Data/Mid-training">数据配比 & Mid-training</option>
-              <option value="Scaling/Infra">Scaling Laws & 分布式系统</option>
-              <option value="Agentic-Pretrain">原生多模态 & 长程Agent底座</option>
-            </select>
-          </div>
         </div>
 
         <div id="signalsContainer" class="signals-list"></div>
       </section>
 
-      <!-- Tab 4: Ablation Lab & Compute/VRAM Calculator -->
+      <!-- Tab 4: Ablation/RL Lab & Dual-Mode Calculator -->
       <section class="tab-panel" id="panel-lab">
-        <!-- Interactive Pre-training Compute & VRAM Estimator -->
+        <!-- Dual-Mode Pre-training & Post-training (GRPO/DPO/SFT) Estimator -->
         <div class="card calc-card">
           <div class="card-header">
-            <div>
-              <h3>预训练算力 (6ND)、显存账本与 Scaling 配比推演器</h3>
-              <p class="muted-text">基于 Stanford CS336 与《Ultra-Scale Playbook》公式，支持 Dense / MoE、AdamW / Muon、BF16 / FP8 与 ZeRO 分片推演</p>
+            <div class="filter-group">
+              <button class="chip active" id="calcModePost">模式 A：后训练 SFT / DPO / GRPO 采样与显存推演 (96G 单卡)</button>
+              <button class="chip" id="calcModePre">模式 B：预训练 6ND 算力与 ZeRO 显存推演</button>
             </div>
             <button class="btn btn-primary" id="btnSaveCalcToExp">将当前推演保存为实验计划 →</button>
           </div>
 
-          <div class="calc-grid">
+          <!-- Post-training Calculator Panel -->
+          <div class="calc-grid" id="postCalcPanel">
+            <div class="calc-inputs">
+              <div class="form-row-3">
+                <label>后训练算法范式
+                  <select id="postAlgo" class="input-select">
+                    <option value="GRPO" selected>GRPO 可验证强化学习</option>
+                    <option value="DPO">DPO / On-Policy 偏好对齐</option>
+                    <option value="SFT">SFT 有监督指令微调</option>
+                  </select>
+                </label>
+                <label>微调参数模式
+                  <select id="postTuningMode" class="input-select">
+                    <option value="Full" selected>全量参数微调 (Full-Param)</option>
+                    <option value="LoRA">LoRA (零额外 Ref 模型显存)</option>
+                  </select>
+                </label>
+                <label>开源基座规模 (B)
+                  <select id="postModelB" class="input-select">
+                    <option value="0.5">0.5B / 0.6B (极速练手)</option>
+                    <option value="1.5">1.5B / 1.7B (GRPO 黄金入门)</option>
+                    <option value="4.0" selected>4B (Qwen3-4B 单卡主力)</option>
+                    <option value="8.0">7B / 8B (96GB 进阶)</option>
+                    <option value="14.0">14B (需 LoRA 或 Offload)</option>
+                  </select>
+                </label>
+              </div>
+
+              <div class="form-row-4">
+                <label>单张借卡型号
+                  <select id="postHwPreset" class="input-select">
+                    <option value="H20_BF16" selected>H20 96G (4.0TB/s · BF16)</option>
+                    <option value="H20_FP8">H20 96G (FP8 vLLM Rollout)</option>
+                    <option value="P800_BF16">昆仑芯 P800 96G (345TF)</option>
+                  </select>
+                </label>
+                <label>训练题目数 (Prompts)
+                  <input type="number" id="postPrompts" class="input-text" value="1500" min="50" step="100" />
+                </label>
+                <label>GRPO 组采样数 (G)
+                  <input type="number" id="postGroupG" class="input-text" value="8" min="2" max="32" />
+                </label>
+                <label>最大序列总长 (Tokens)
+                  <select id="postMaxSeq" class="input-select">
+                    <option value="2048">2048 (短推理/GSM8K)</option>
+                    <option value="4096" selected>4096 (标准 CoT)</option>
+                    <option value="8192">8192 (长思维链/代码)</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <div class="calc-outputs" id="postCalcResultBox"></div>
+          </div>
+
+          <!-- Pre-training Calculator Panel -->
+          <div class="calc-grid hidden" id="preCalcPanel">
             <div class="calc-inputs">
               <div class="form-row-3">
                 <label>总参数量 (M)
-                  <input type="number" id="calcTotalParams" class="input-text" value="350" min="1" step="10" />
+                  <input type="number" id="calcTotalParams" class="input-text" value="60" min="1" step="10" />
                 </label>
                 <label>激活参数量 (M, MoE)
-                  <input type="number" id="calcActiveParams" class="input-text" value="350" min="1" step="10" />
+                  <input type="number" id="calcActiveParams" class="input-text" value="60" min="1" step="10" />
                 </label>
                 <label>训练语料 (B Tokens)
-                  <input type="number" id="calcTokensB" class="input-text" value="7.0" min="0.1" step="0.5" />
+                  <input type="number" id="calcTokensB" class="input-text" value="0.6" min="0.05" step="0.1" />
                 </label>
               </div>
 
@@ -227,9 +296,9 @@
                 </label>
                 <label>ZeRO / FSDP 分片
                   <select id="calcZero" class="input-select">
-                    <option value="0">DDP (无分片)</option>
+                    <option value="0" selected>Single-GPU / DDP</option>
                     <option value="1">ZeRO-1 (仅分片优化器)</option>
-                    <option value="2" selected>ZeRO-2 / FSDP-Grad</option>
+                    <option value="2">ZeRO-2 / FSDP-Grad</option>
                     <option value="3">ZeRO-3 / Full FSDP</option>
                   </select>
                 </label>
@@ -237,7 +306,7 @@
 
               <div class="form-row-4">
                 <label>GPU 数量
-                  <input type="number" id="calcNumGpus" class="input-text" value="8" min="1" step="1" />
+                  <input type="number" id="calcNumGpus" class="input-text" value="1" min="1" step="1" />
                 </label>
                 <label>单卡峰值 TFLOPs
                   <select id="calcGpuPeak" class="input-select">
@@ -246,35 +315,30 @@
                     <option value="345">昆仑芯 P800 BF16 (345 TF · 96G)</option>
                     <option value="312">NVIDIA A100 BF16 (312 TF · 80G)</option>
                     <option value="989">H100/H800 BF16 (989 TF · 80G)</option>
-                    <option value="1979">H100/H800 FP8 (1979 TF · 80G)</option>
-                    <option value="165">RTX 4090 BF16 (165 TF · 24G)</option>
                   </select>
                 </label>
                 <label>预估 MFU (%)
-                  <input type="number" id="calcMfu" class="input-text" value="48" min="10" max="80" />
+                  <input type="number" id="calcMfu" class="input-text" value="45" min="10" max="80" />
                 </label>
                 <label>单卡 MicroBatch × Seq
                   <select id="calcSeqPreset" class="input-select">
-                    <option value="4x2048">4 × 2048</option>
-                    <option value="4x4096" selected>4 × 4096</option>
-                    <option value="2x8192">2 × 8192</option>
-                    <option value="1x32768">1 × 32768</option>
+                    <option value="16x1024" selected>16 × 1024</option>
+                    <option value="8x2048">8 × 2048</option>
+                    <option value="4x4096">4 × 4096</option>
                   </select>
                 </label>
               </div>
             </div>
 
-            <div class="calc-outputs" id="calcResultBox">
-              <!-- Populated dynamically -->
-            </div>
+            <div class="calc-outputs" id="calcResultBox"></div>
           </div>
         </div>
 
-        <!-- Experiment & Loss-Spike Postmortem Logbook -->
+        <!-- Experiment & Loss-Spike / Entropy-Collapse Logbook -->
         <div class="section-header-row">
           <div>
-            <h3>小规模消融与炼丹踩坑实录 (Experiment & Loss-Spike Logbook)</h3>
-            <p class="muted-text">把《Smol Training Playbook》方法落地：记录假设、收敛 Loss、实测 MFU 以及最重要的翻车/Loss Spike 根因</p>
+            <h3>单卡预训练消融、GRPO 强化学习与评测实验账本</h3>
+            <p class="muted-text">统一记录预训练 Loss Spike、后训练 GRPO 熵坍塌/Reward Hacking 以及评测去污染结论</p>
           </div>
           <button class="btn btn-primary" id="btnNewExperiment">+ 记录新实验</button>
         </div>
@@ -295,7 +359,6 @@
     </div>
   </div>
 
-  <!-- Toast Notification -->
   <div id="toastContainer" class="toast-container"></div>
 
   <script src="/app.js"></script>

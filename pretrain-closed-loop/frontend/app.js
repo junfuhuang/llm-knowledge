@@ -1,43 +1,52 @@
-/* LLM Pre-training Closed-Loop Workbench Frontend */
+/* Full-Lifecycle LLM Closed-Loop Workbench Frontend (Pre-training + Post-training + Eval/Inference) */
 (function () {
   "use strict";
 
   const state = {
     activeTab: "dashboard",
+    globalTrack: "", // "" | "pretrain" | "posttrain" | "eval_infer"
+    calcMode: "post", // "post" | "pre"
     dashboard: null,
     roadmap: [],
     roadmapStage: "",
     roadmapPillar: "",
     reports: [],
-    reportViewMode: "cards", // cards | matrix
+    reportViewMode: "cards",
     selectedMatrixIds: new Set(),
     signals: [],
     signalStatus: "",
-    signalTopic: "",
     experiments: [],
-    lastCalc: null,
+    lastPreCalc: null,
+    lastPostCalc: null,
+  };
+
+  const TRACK_META = {
+    pretrain: { label: "① 预训练 & Mid-train [主干]", cls: "tag-blue" },
+    posttrain: { label: "② 后训练 & RL [主干]", cls: "tag-green" },
+    eval_infer: { label: "③ 评测 · 推理 · 沙箱 [主干]", cls: "tag-amber" },
+    frontier_ext: { label: "④ 高阶选修 (多模态/算子/记忆/压缩)", cls: "tag-purple" },
   };
 
   const TAB_META = {
     dashboard: {
-      title: "闭环总览仪表盘",
-      sub: "打底课程 · 开源技术报告 · 闭源反向信号 · 小规模消融实验 · Git 归档全链路",
+      title: "大模型全栈技术闭环总览",
+      sub: "预训练底座 · 后训练强化学习 (SFT/DPO/GRPO) · 科学评测防污染 · 高效推理与沙箱全链路",
     },
     roadmap: {
-      title: "四阶段预训练系统打底路线图",
-      sub: "CS336 + FineWeb + Smol Training Playbook + Ultra-Scale Playbook 结构化通关清单",
+      title: "分赛道系统打底路线图",
+      sub: "CS336 & Smol/Ultra-Scale Playbooks (预训练) + RLHF Book & TÜLU 3/DAPO/verl (后训练) + vLLM & 去污染评测",
     },
     reports: {
-      title: "前沿技术报告 6 维精读与对比矩阵",
-      sub: "按『架构 / 数据 / 优化与低精度 / 分布式系统 / Mid-training / 复现启发』统一拆解",
+      title: "全栈技术报告 6 维精读与对比矩阵",
+      sub: "按统一 6 个核心维度横向拆解预训练基座、GRPO/DAPO 后训练配方与推理评测体系",
     },
     signals: {
-      title: "高信噪比前沿追踪管道 (Signal Inbox)",
-      sub: "捕获 arXiv / MLSys / 开源博客 / 闭源 System Card 信号，一键晋升精读或转化为实验",
+      title: "高信噪比全栈追踪管道 (Signal Inbox)",
+      sub: "捕获预训练、RLVR/在线蒸馏与训推系统信号，一键晋升 6 维精读或转化为 H20/P800 单卡实验",
     },
     lab: {
-      title: "小规模炼丹实验室 & 算力显存推演器",
-      sub: "6ND 算力与 ZeRO 显存推演 + 真实收敛指标与 Loss Spike 踩坑复盘",
+      title: "单卡 (H20 / P800) 实验账本 & 训推双模推演器",
+      sub: "支持后训练 GRPO 采样耗时/KV显存推演 + 预训练 6ND 算力推演 + 踩坑复盘记录",
     },
   };
 
@@ -50,13 +59,16 @@
       .replace(/"/g, "&quot;");
   }
 
+  function trackBadge(trk) {
+    const m = TRACK_META[trk] || TRACK_META.pretrain;
+    return '<span class="tag ' + m.cls + '">' + esc(m.label) + "</span>";
+  }
+
   async function api(path, options) {
     const opts = Object.assign({ headers: { "Content-Type": "application/json" } }, options || {});
     const res = await fetch(path, opts);
     const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || ("HTTP " + res.status));
-    }
+    if (!res.ok) throw new Error(data.error || ("HTTP " + res.status));
     return data;
   }
 
@@ -66,12 +78,22 @@
     el.className = "toast";
     el.textContent = msg;
     box.appendChild(el);
-    setTimeout(function () {
-      el.remove();
-    }, 3600);
+    setTimeout(function () { el.remove(); }, 3600);
   }
 
-  /* ---------------- Navigation ---------------- */
+  function setGlobalTrack(trk) {
+    state.globalTrack = trk;
+    document.querySelectorAll("#globalTrackBar .chip").forEach(function (c) {
+      c.classList.toggle("active", c.dataset.track === trk);
+    });
+    if (trk === "posttrain" || trk === "eval_infer") {
+      setCalcMode("post");
+    } else if (trk === "pretrain") {
+      setCalcMode("pre");
+    }
+    reloadActiveTab();
+  }
+
   function switchTab(tab) {
     state.activeTab = tab;
     document.querySelectorAll(".nav-btn").forEach(function (btn) {
@@ -83,13 +105,18 @@
     const meta = TAB_META[tab] || TAB_META.dashboard;
     document.getElementById("pageTitle").textContent = meta.title;
     document.getElementById("pageSubtitle").textContent = meta.sub;
+    reloadActiveTab();
+  }
 
+  function reloadActiveTab() {
+    const tab = state.activeTab;
     if (tab === "dashboard") refreshDashboard();
     if (tab === "roadmap") loadRoadmap();
     if (tab === "reports") loadReports();
     if (tab === "signals") loadSignals();
     if (tab === "lab") {
-      runCalculator();
+      if (state.calcMode === "post") runPostCalculator();
+      else runPreCalculator();
       loadExperiments();
     }
   }
@@ -104,122 +131,136 @@
     document.getElementById("badgeSignals").textContent = d.signals.inbox;
     document.getElementById("badgeLab").textContent = d.experiments.total;
 
+    // 4-Track Full-Map Panorama Cards
+    const trackDescs = {
+      pretrain: "【核心主干 · 必死磕】分词器 · 现代注意力/MoE · 万亿数据清洗 · Muon/FP8 · 5D并行 · Mid-training 退火",
+      posttrain: "【核心主干 · 必死磕】精调 SFT 冷启动 · On-Policy DPO · GRPO/DAPO 可验证强化学习 · Agentic RL & 在线蒸馏",
+      eval_infer: "【核心主干 · 必死磕】防泄漏去污染评测 (Pass@k/SWE-bench) · vLLM/SGLang Prefix Cache & 量化 · 判题沙箱与安全",
+      frontier_ext: "【全景选修 · 主干后按需深挖】横向：原生多模态音视频/GUI ｜ 向下：GPU/XPU 架构与 Triton 融合算子 ｜ 向上：记忆压缩与 Agentic RAG ｜ 落地：剪枝蒸馏与模型融合",
+    };
+    const trkEl = document.getElementById("tracksOverviewGrid");
+    trkEl.innerHTML = ["pretrain", "posttrain", "eval_infer", "frontier_ext"].map(function (k) {
+      const t = (d.tracks && d.tracks[k]) || { label: k, roadmap_done: 0, roadmap_total: 0, progress_pct: 0, reports_count: 0, experiments_count: 0 };
+      const activeBorder = state.globalTrack === k ? "border-color:var(--primary);background:var(--bg-card-hover)" : "";
+      return (
+        '<div class="flow-step js-trk-card" data-track="' + k + '" style="' + activeBorder + '">' +
+        "<div style='display:flex;justify-content:space-between;align-items:center'>" +
+          trackBadge(k) +
+          "<span class='muted-text'>" + t.roadmap_done + "/" + t.roadmap_total + " 通关</span>" +
+        "</div>" +
+        '<div class="flow-step-metric" style="margin-top:8px">' + t.reports_count + " 篇精读 · " + t.experiments_count + " 组实验</div>" +
+        '<div class="flow-step-desc">' + esc(trackDescs[k]) + "</div>" +
+        "</div>"
+      );
+    }).join("");
+
+    trkEl.querySelectorAll(".js-trk-card").forEach(function (card) {
+      card.addEventListener("click", function () {
+        setGlobalTrack(card.dataset.track);
+        switchTab("roadmap");
+      });
+    });
+
     const flowSteps = [
       {
-        step: "Step 1 · 输入捕获",
+        step: "Step 1 · 全栈捕获",
         title: "高信噪比追踪池",
         metric: d.signals.inbox + " 待分拣 / " + d.signals.total + " 总计",
-        desc: "arXiv · MLSys · 博客 · 闭源 System Card",
+        desc: "预训练 · RLVR · 推理系统论文与系统卡",
         tab: "signals",
       },
       {
-        step: "Step 2 · 体系打底",
-        title: "四阶段核心课程",
+        step: "Step 2 · 分赛道打底",
+        title: "三大赛道课程体系",
         metric: d.roadmap.done + " / " + d.roadmap.total + " (" + d.roadmap.progress_pct + "%)",
-        desc: "CS336 · Smol & Ultra-Scale Playbook",
+        desc: "CS336 · RLHF Book · TÜLU 3 · vLLM",
         tab: "roadmap",
       },
       {
-        step: "Step 3 · 深度拆解",
+        step: "Step 3 · 统一拆解",
         title: "6 维技术报告矩阵",
         metric: d.reports.completed + " 篇完结 / " + d.reports.drafts + " 在读",
-        desc: "DeepSeek · OLMo · Qwen · 闭源反向信号",
+        desc: "DeepSeek-V4/R1 · OLMo 3 · DAPO · Qwen3",
         tab: "reports",
       },
       {
-        step: "Step 4 · 动手验证",
-        title: "小规模消融实验室",
-        metric: d.experiments.total + " 组 (" + d.experiments.pitfalls + " 踩坑复盘)",
-        desc: "6ND 算力推演 · Loss Spike 与 MFU 实测",
+        step: "Step 4 · 单卡实战",
+        title: "H20/P800 实验账本",
+        metric: d.experiments.total + " 组实验方案",
+        desc: "30M-85M 预训练消融 + 1.5B-8B GRPO/DPO",
         tab: "lab",
       },
       {
-        step: "Step 5 · 归档回流",
+        step: "Step 5 · 资产回流",
         title: "Git Markdown 知识库",
-        metric: "一键同步导出",
-        desc: "生成 knowledge-vault/*.md 推送远端",
+        metric: "一键全栈导出",
+        desc: "生成 knowledge-vault/*.md 推送 GitHub",
         action: "export",
       },
     ];
 
     const flowEl = document.getElementById("loopFlowGrid");
-    flowEl.innerHTML = flowSteps
-      .map(function (s, idx) {
-        return (
-          '<div class="flow-step" data-idx="' + idx + '">' +
-          '<div class="flow-step-num">' + esc(s.step) + "</div>" +
-          '<div class="flow-step-title">' + esc(s.title) + "</div>" +
-          '<div class="flow-step-metric">' + esc(s.metric) + "</div>" +
-          '<div class="flow-step-desc">' + esc(s.desc) + "</div>" +
-          "</div>"
-        );
-      })
-      .join("");
+    flowEl.innerHTML = flowSteps.map(function (s, idx) {
+      return (
+        '<div class="flow-step" data-idx="' + idx + '">' +
+        '<div class="flow-step-num">' + esc(s.step) + "</div>" +
+        '<div class="flow-step-title">' + esc(s.title) + "</div>" +
+        '<div class="flow-step-metric">' + esc(s.metric) + "</div>" +
+        '<div class="flow-step-desc">' + esc(s.desc) + "</div>" +
+        "</div>"
+      );
+    }).join("");
 
     flowEl.querySelectorAll(".flow-step").forEach(function (card) {
       card.addEventListener("click", function () {
         const item = flowSteps[Number(card.dataset.idx)];
-        if (item.action === "export") {
-          exportVault();
-        } else if (item.tab) {
-          switchTab(item.tab);
-        }
+        if (item.action === "export") exportVault();
+        else if (item.tab) switchTab(item.tab);
       });
     });
 
-    // Stages progress
-    const stageEl = document.getElementById("stageProgressList");
-    stageEl.innerHTML = [1, 2, 3, 4]
-      .map(function (num) {
-        const st = d.roadmap.stages[String(num)];
-        if (!st) return "";
-        return (
-          "<div>" +
-          '<div class="progress-row-head">' +
-          "<span><strong>" + esc(st.stage_name) + "</strong></span>" +
-          '<span class="muted-text">' + st.done + " / " + st.total + " (" + st.progress_pct + "%)</span>" +
-          "</div>" +
-          '<div class="progress-track"><div class="progress-fill" style="width:' + st.progress_pct + '%"></div></div>' +
-          "</div>"
-        );
-      })
-      .join("");
+    document.getElementById("stageProgressList").innerHTML = [1, 2, 3, 4].map(function (num) {
+      const st = d.roadmap.stages[String(num)];
+      if (!st) return "";
+      return (
+        "<div>" +
+        '<div class="progress-row-head">' +
+        "<span><strong>" + esc(st.stage_name) + "</strong></span>" +
+        '<span class="muted-text">' + st.done + " / " + st.total + " (" + st.progress_pct + "%)</span>" +
+        "</div>" +
+        '<div class="progress-track"><div class="progress-fill" style="width:' + st.progress_pct + '%"></div></div>' +
+        "</div>"
+      );
+    }).join("");
 
-    // Pillars mastery
-    const pillarEl = document.getElementById("pillarStatsList");
-    pillarEl.innerHTML = d.roadmap.pillars
-      .map(function (p) {
-        const pct = Math.min(100, Math.round((p.avg_mastery / 5.0) * 100));
-        return (
-          "<div>" +
-          '<div class="progress-row-head">' +
-          "<span><strong>" + esc(p.pillar) + "</strong> <span class='muted-text'>(完成 " + p.done + "/" + p.total + ")</span></span>" +
-          '<span class="tag tag-purple">平均掌握度 ' + p.avg_mastery + " / 5</span>" +
-          "</div>" +
-          '<div class="progress-track"><div class="progress-fill" style="width:' + pct + '%"></div></div>' +
-          "</div>"
-        );
-      })
-      .join("");
+    document.getElementById("pillarStatsList").innerHTML = d.roadmap.pillars.map(function (p) {
+      const pct = Math.min(100, Math.round((p.avg_mastery / 5.0) * 100));
+      return (
+        "<div>" +
+        '<div class="progress-row-head">' +
+        "<span><strong>" + esc(p.pillar) + "</strong> <span class='muted-text'>(完成 " + p.done + "/" + p.total + ")</span></span>" +
+        '<span class="tag tag-purple">掌握度 ' + p.avg_mastery + " / 5</span>" +
+        "</div>" +
+        '<div class="progress-track"><div class="progress-fill" style="width:' + pct + '%"></div></div>' +
+        "</div>"
+      );
+    }).join("");
 
-    // Recent events
-    const evEl = document.getElementById("recentEventsList");
-    evEl.innerHTML = d.recent_events
-      .map(function (ev) {
-        return (
-          '<div class="event-item">' +
-          '<span class="tag tag-blue">' + esc(ev.event_type) + "</span>" +
-          '<span style="flex:1">' + esc(ev.summary) + "</span>" +
-          '<span class="event-time">' + esc(ev.created_at) + "</span>" +
-          "</div>"
-        );
-      })
-      .join("");
+    document.getElementById("recentEventsList").innerHTML = d.recent_events.map(function (ev) {
+      return (
+        '<div class="event-item">' +
+        '<span class="tag tag-blue">' + esc(ev.event_type) + "</span>" +
+        '<span style="flex:1">' + esc(ev.summary) + "</span>" +
+        '<span class="event-time">' + esc(ev.created_at) + "</span>" +
+        "</div>"
+      );
+    }).join("");
   }
 
-  /* ---------------- 1. 4-Stage Roadmap ---------------- */
+  /* ---------------- 1. Multi-Track Roadmap ---------------- */
   async function loadRoadmap() {
     const params = [];
+    if (state.globalTrack) params.push("track=" + encodeURIComponent(state.globalTrack));
     if (state.roadmapStage) params.push("stage=" + encodeURIComponent(state.roadmapStage));
     if (state.roadmapPillar) params.push("pillar=" + encodeURIComponent(state.roadmapPillar));
     const qs = params.length ? "?" + params.join("&") : "";
@@ -235,19 +276,16 @@
       return;
     }
 
-    const grouped = {};
+    const groups = [];
+    const groupMap = {};
     state.roadmap.forEach(function (item) {
-      if (!grouped[item.stage]) grouped[item.stage] = { name: item.stage_name, items: [] };
-      grouped[item.stage].items.push(item);
+      const key = item.track + "::" + item.stage + "::" + item.stage_name;
+      if (!groupMap[key]) {
+        groupMap[key] = { name: item.stage_name, track: item.track, items: [] };
+        groups.push(groupMap[key]);
+      }
+      groupMap[key].items.push(item);
     });
-
-    const pillarColor = {
-      Architecture: "tag-blue",
-      Data: "tag-green",
-      Optimization: "tag-amber",
-      Infra: "tag-purple",
-      "Mid-training": "tag-red",
-    };
 
     const statusLabel = {
       todo: { text: "待开始", cls: "tag-amber" },
@@ -255,60 +293,54 @@
       done: { text: "已通关", cls: "tag-green" },
     };
 
-    container.innerHTML = Object.keys(grouped)
-      .sort()
-      .map(function (stageKey) {
-        const grp = grouped[stageKey];
-        const cards = grp.items
-          .map(function (item) {
-            const st = statusLabel[item.status] || statusLabel.todo;
-            const pCls = pillarColor[item.pillar] || "tag-blue";
-            const stars = "★".repeat(item.mastery_level) + "☆".repeat(5 - item.mastery_level);
-            const resLink = item.resource_url
-              ? '<a href="' + esc(item.resource_url) + '" target="_blank" style="color:#7eb0ff">' + esc(item.resource_name) + " ↗</a>"
-              : esc(item.resource_name);
+    container.innerHTML = groups.map(function (grp) {
+      const cards = grp.items.map(function (item) {
+        const st = statusLabel[item.status] || statusLabel.todo;
+        const stars = "★".repeat(item.mastery_level) + "☆".repeat(5 - item.mastery_level);
+        const resLink = item.resource_url
+          ? '<a href="' + esc(item.resource_url) + '" target="_blank" style="color:#7eb0ff">' + esc(item.resource_name) + " ↗</a>"
+          : esc(item.resource_name);
 
-            return (
-              '<div class="roadmap-item-card ' + (item.status === "done" ? "done" : "") + '">' +
-              '<div class="roadmap-main">' +
-              '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
-              '<span class="tag ' + pCls + '">' + esc(item.pillar) + "</span>" +
-              '<span class="tag ' + st.cls + '">' + st.text + "</span>" +
-              '<span class="muted-text" title="掌握度">' + stars + " (" + item.mastery_level + "/5)</span>" +
-              "</div>" +
-              '<div class="roadmap-title">' + esc(item.title) + "</div>" +
-              '<div class="roadmap-meta"><strong>核心教材/源码：</strong>' + resLink + "</div>" +
-              '<div class="roadmap-meta"><strong>闭环产出标准：</strong>' + esc(item.deliverable) + "</div>" +
-              (item.study_notes ? '<div class="roadmap-notes"><strong>学习笔记：</strong>' + esc(item.study_notes) + "</div>" : "") +
-              "</div>" +
-              '<div class="roadmap-controls">' +
-              '<select class="input-select btn-sm js-rm-status" data-id="' + item.id + '">' +
-              '<option value="todo"' + (item.status === "todo" ? " selected" : "") + ">状态：待开始</option>" +
-              '<option value="in_progress"' + (item.status === "in_progress" ? " selected" : "") + ">状态：学习中</option>" +
-              '<option value="done"' + (item.status === "done" ? " selected" : "") + ">状态：已通关</option>" +
-              "</select>" +
-              '<div style="display:flex;gap:6px">' +
-              '<button class="btn btn-sm js-rm-edit" data-id="' + item.id + '">笔记/编辑</button>' +
-              '<button class="btn btn-sm btn-danger js-rm-del" data-id="' + item.id + '">删除</button>' +
-              "</div>" +
-              "</div>" +
-              "</div>"
-            );
-          })
-          .join("");
         return (
-          '<div class="roadmap-stage-block">' +
-          '<div class="roadmap-stage-header">' + esc(grp.name) + "</div>" +
-          cards +
+          '<div class="roadmap-item-card ' + (item.status === "done" ? "done" : "") + '">' +
+          '<div class="roadmap-main">' +
+          '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+            trackBadge(item.track) +
+            '<span class="tag tag-purple">' + esc(item.pillar) + "</span>" +
+            '<span class="tag ' + st.cls + '">' + st.text + "</span>" +
+            '<span class="muted-text">' + stars + " (" + item.mastery_level + "/5)</span>" +
+          "</div>" +
+          '<div class="roadmap-title">' + esc(item.title) + "</div>" +
+          '<div class="roadmap-meta"><strong>核心教材/源码：</strong>' + resLink + "</div>" +
+          '<div class="roadmap-meta"><strong>闭环产出标准：</strong>' + esc(item.deliverable) + "</div>" +
+          (item.study_notes ? '<div class="roadmap-notes"><strong>学习笔记：</strong>' + esc(item.study_notes) + "</div>" : "") +
+          "</div>" +
+          '<div class="roadmap-controls">' +
+          '<select class="input-select btn-sm js-rm-status" data-id="' + item.id + '">' +
+            '<option value="todo"' + (item.status === "todo" ? " selected" : "") + ">状态：待开始</option>" +
+            '<option value="in_progress"' + (item.status === "in_progress" ? " selected" : "") + ">状态：学习中</option>" +
+            '<option value="done"' + (item.status === "done" ? " selected" : "") + ">状态：已通关</option>" +
+          "</select>" +
+          '<div style="display:flex;gap:6px">' +
+            '<button class="btn btn-sm js-rm-edit" data-id="' + item.id + '">笔记/编辑</button>' +
+            '<button class="btn btn-sm btn-danger js-rm-del" data-id="' + item.id + '">删除</button>' +
+          "</div>" +
+          "</div>" +
           "</div>"
         );
-      })
-      .join("");
+      }).join("");
+
+      return (
+        '<div class="roadmap-stage-block">' +
+        '<div class="roadmap-stage-header">' + esc(grp.name) + "</div>" +
+        cards +
+        "</div>"
+      );
+    }).join("");
 
     container.querySelectorAll(".js-rm-status").forEach(function (sel) {
       sel.addEventListener("change", async function () {
-        const id = Number(sel.dataset.id);
-        await api("/api/roadmap/" + id, {
+        await api("/api/roadmap/" + Number(sel.dataset.id), {
           method: "PUT",
           body: JSON.stringify({ status: sel.value }),
         });
@@ -339,8 +371,9 @@
   function openRoadmapModal(item) {
     const isEdit = Boolean(item && item.id);
     const d = item || {
+      track: state.globalTrack || "posttrain",
       stage: 1,
-      pillar: "Architecture",
+      pillar: "RLVR & Agentic",
       title: "",
       resource_name: "",
       resource_url: "",
@@ -350,16 +383,28 @@
       study_notes: "",
     };
 
+    const pillars = [
+      "Architecture", "Data", "Optimization", "Infra", "Mid-training",
+      "Alignment & SFT", "RLVR & Agentic", "Eval & Flywheel", "Inference & Serving", "Safety & Interp",
+      "Multimodal", "Kernels & Hardware", "Memory & Agentic RAG", "Compression & Merging",
+    ];
+
     openModal(
-      isEdit ? "编辑学习节点与复盘笔记" : "新增四阶段预训练学习节点",
-      '<div class="form-row-3">' +
-        '<label>所属阶段<select name="stage" class="input-select">' +
+      isEdit ? "编辑学习节点与复盘笔记" : "新增全栈学习节点",
+      '<div class="form-row-4">' +
+        '<label>所属赛道<select name="track" class="input-select">' +
+          '<option value="pretrain"' + (d.track === "pretrain" ? " selected" : "") + ">① 预训练 & Mid-train [主干]</option>" +
+          '<option value="posttrain"' + (d.track === "posttrain" ? " selected" : "") + ">② 后训练 & RL [主干]</option>" +
+          '<option value="eval_infer"' + (d.track === "eval_infer" ? " selected" : "") + ">③ 评测 · 推理 · 沙箱 [主干]</option>" +
+          '<option value="frontier_ext"' + (d.track === "frontier_ext" ? " selected" : "") + ">④ 高阶选修 (多模态/算子/记忆/压缩)</option>" +
+        "</select></label>" +
+        '<label>阶段 (1-4)<select name="stage" class="input-select">' +
           [1, 2, 3, 4].map(function (s) {
-            return '<option value="' + s + '"' + (Number(d.stage) === s ? " selected" : "") + ">阶段 " + s + "</option>";
+            return '<option value="' + s + '"' + (Number(d.stage) === s ? " selected" : "") + ">Stage " + s + "</option>";
           }).join("") +
         "</select></label>" +
-        '<label>核心支柱<select name="pillar" class="input-select">' +
-          ["Architecture", "Data", "Optimization", "Infra", "Mid-training"].map(function (p) {
+        '<label>能力支柱<select name="pillar" class="input-select">' +
+          pillars.map(function (p) {
             return '<option value="' + p + '"' + (d.pillar === p ? " selected" : "") + ">" + p + "</option>";
           }).join("") +
         "</select></label>" +
@@ -396,6 +441,7 @@
     const q = document.getElementById("reportSearchInput").value.trim();
     const tier = document.getElementById("reportTierFilter").value;
     const params = [];
+    if (state.globalTrack) params.push("track=" + encodeURIComponent(state.globalTrack));
     if (tier) params.push("openness_tier=" + encodeURIComponent(tier));
     if (q) params.push("q=" + encodeURIComponent(q));
     const qs = params.length ? "?" + params.join("&") : "";
@@ -403,9 +449,7 @@
     state.reports = res.items;
 
     if (state.selectedMatrixIds.size === 0 && state.reports.length) {
-      state.reports.slice(0, 4).forEach(function (r) {
-        state.selectedMatrixIds.add(r.id);
-      });
+      state.reports.slice(0, 5).forEach(function (r) { state.selectedMatrixIds.add(r.id); });
     }
     renderReports();
   }
@@ -428,42 +472,37 @@
         return;
       }
 
-      cardsEl.innerHTML = state.reports
-        .map(function (rep) {
-          const tb = tierBadges[rep.openness_tier] || tierBadges["Open-Weights-Report"];
-          const stBadge = rep.reading_status === "completed"
-            ? '<span class="tag tag-green">已精读</span>'
-            : '<span class="tag tag-purple">精读拆解中</span>';
-
-          return (
-            '<div class="report-card">' +
-            '<div class="report-card-top">' +
-            "<div>" +
-            '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap">' +
+      cardsEl.innerHTML = state.reports.map(function (rep) {
+        const tb = tierBadges[rep.openness_tier] || tierBadges["Open-Weights-Report"];
+        const isPost = rep.track === "posttrain";
+        return (
+          '<div class="report-card">' +
+          '<div class="report-card-top">' +
+          "<div>" +
+          '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap">' +
+            trackBadge(rep.track) +
             '<span class="tag tag-purple">' + esc(rep.model_family) + "</span>" +
             '<span class="tag ' + tb.cls + '">' + tb.text + "</span>" +
-            stBadge +
             '<span class="muted-text">' + esc(rep.organization) + " · " + esc(rep.release_period) + "</span>" +
-            "</div>" +
-            '<h3 style="font-size:16.5px;color:#fff">' + esc(rep.report_title) + "</h3>" +
-            "</div>" +
-            '<div style="display:flex;gap:8px">' +
+          "</div>" +
+          '<h3 style="font-size:16.5px;color:#fff">' + esc(rep.report_title) + "</h3>" +
+          "</div>" +
+          '<div style="display:flex;gap:8px">' +
             '<button class="btn btn-sm js-rep-edit" data-id="' + rep.id + '">编辑 6 维卡片</button>' +
             '<button class="btn btn-sm btn-danger js-rep-del" data-id="' + rep.id + '">删除</button>' +
-            "</div>" +
-            "</div>" +
-            '<div class="dims-grid">' +
-            '<div class="dim-box"><div class="dim-box-title">01 · 架构创新 (Attention / MoE / 拓扑)</div><div class="dim-box-body">' + esc(rep.dim_architecture) + "</div></div>" +
-            '<div class="dim-box"><div class="dim-box-title">02 · 数据工程与合成配比 (Data Pipeline)</div><div class="dim-box-body">' + esc(rep.dim_data_pipeline) + "</div></div>" +
-            '<div class="dim-box"><div class="dim-box-title">03 · 优化器、低精度与训练稳定性</div><div class="dim-box-body">' + esc(rep.dim_optimization_precision) + "</div></div>" +
-            '<div class="dim-box"><div class="dim-box-title">04 · 分布式系统、KV 压缩与 MFU</div><div class="dim-box-body">' + esc(rep.dim_distributed_infra) + "</div></div>" +
-            '<div class="dim-box"><div class="dim-box-title">05 · Mid-training、长上下文与 RL 衔接</div><div class="dim-box-body">' + esc(rep.dim_mid_training) + "</div></div>" +
-            '<div class="dim-box"><div class="dim-box-title">06 · 核心结论与小规模复现启发</div><div class="dim-box-body">' + esc(rep.dim_takeaways) + "</div></div>" +
-            "</div>" +
-            "</div>"
-          );
-        })
-        .join("");
+          "</div>" +
+          "</div>" +
+          '<div class="dims-grid">' +
+            '<div class="dim-box"><div class="dim-box-title">01 · ' + (isPost ? "算法范式 (SFT / DPO / GRPO / 架构)" : "架构与机制创新") + '</div><div class="dim-box-body">' + esc(rep.dim_architecture) + "</div></div>" +
+            '<div class="dim-box"><div class="dim-box-title">02 · ' + (isPost ? "轨迹构造与可验证奖励工程" : "数据管线与合成配比") + '</div><div class="dim-box-body">' + esc(rep.dim_data_pipeline) + "</div></div>" +
+            '<div class="dim-box"><div class="dim-box-title">03 · ' + (isPost ? "KL / Clip-Higher 稳定性与防熵崩" : "优化器、低精度与训练稳定性") + '</div><div class="dim-box-body">' + esc(rep.dim_optimization_precision) + "</div></div>" +
+            '<div class="dim-box"><div class="dim-box-title">04 · ' + (isPost ? "训推解耦系统与 Rollout 采样吞吐" : "分布式并行、KV 压缩与吞吐") + '</div><div class="dim-box-body">' + esc(rep.dim_distributed_infra) + "</div></div>" +
+            '<div class="dim-box"><div class="dim-box-title">05 · ' + (isPost ? "冷启动衔接与在线策略蒸馏" : "Mid-training、长上下文与衔接") + '</div><div class="dim-box-body">' + esc(rep.dim_mid_training) + "</div></div>" +
+            '<div class="dim-box"><div class="dim-box-title">06 · 核心结论与单卡 (H20/P800) 复现启发</div><div class="dim-box-body">' + esc(rep.dim_takeaways) + "</div></div>" +
+          "</div>" +
+          "</div>"
+        );
+      }).join("");
 
       cardsEl.querySelectorAll(".js-rep-edit").forEach(function (btn) {
         btn.addEventListener("click", function () {
@@ -482,62 +521,48 @@
         });
       });
     } else {
-      // Matrix comparison mode
       cardsEl.classList.add("hidden");
       matrixEl.classList.remove("hidden");
 
       const selectorHtml =
-        '<div class="matrix-selector"><span class="muted-text" style="align-self:center">勾选参与横向对比的模型家族：</span>' +
-        state.reports
-          .map(function (r) {
-            const checked = state.selectedMatrixIds.has(r.id) ? "checked" : "";
-            return (
-              '<label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:13px">' +
-              '<input type="checkbox" class="js-matrix-chk" data-id="' + r.id + '" ' + checked + " /> " +
-              esc(r.model_family) +
-              "</label>"
-            );
-          })
-          .join("") +
+        '<div class="matrix-selector"><span class="muted-text" style="align-self:center">勾选参与横向对比的报告：</span>' +
+        state.reports.map(function (r) {
+          const checked = state.selectedMatrixIds.has(r.id) ? "checked" : "";
+          return (
+            '<label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:13px">' +
+            '<input type="checkbox" class="js-matrix-chk" data-id="' + r.id + '" ' + checked + " /> " +
+            esc(r.model_family) +
+            "</label>"
+          );
+        }).join("") +
         "</div>";
 
       const chosen = state.reports.filter(function (r) { return state.selectedMatrixIds.has(r.id); });
       if (!chosen.length) {
-        matrixEl.innerHTML = selectorHtml + '<div class="muted-text">请至少勾选 1 个模型家族进行横向对比。</div>';
+        matrixEl.innerHTML = selectorHtml + '<div class="muted-text">请至少勾选 1 篇技术报告进行对比。</div>';
       } else {
         const dims = [
-          { key: "dim_architecture", label: "01 · 架构创新" },
-          { key: "dim_data_pipeline", label: "02 · 数据工程与配比" },
-          { key: "dim_optimization_precision", label: "03 · 优化与低精度稳定性" },
-          { key: "dim_distributed_infra", label: "04 · 分布式系统与 MFU" },
-          { key: "dim_mid_training", label: "05 · Mid-training & RL 衔接" },
-          { key: "dim_takeaways", label: "06 · 核心复现启发" },
+          { key: "dim_architecture", label: "01 · 架构 / 算法范式" },
+          { key: "dim_data_pipeline", label: "02 · 数据与可验证奖励" },
+          { key: "dim_optimization_precision", label: "03 · 优化与防坍塌稳定性" },
+          { key: "dim_distributed_infra", label: "04 · 训推系统与采样吞吐" },
+          { key: "dim_mid_training", label: "05 · 阶段衔接与在线蒸馏" },
+          { key: "dim_takeaways", label: "06 · 单卡可复现启发" },
         ];
-
-        const headCols = chosen
-          .map(function (r) {
-            return "<th>" + esc(r.model_family) + "<div class='muted-text'>" + esc(r.organization) + " (" + esc(r.release_period) + ")</div></th>";
-          })
-          .join("");
-
-        const bodyRows = dims
-          .map(function (dim) {
-            const tds = chosen
-              .map(function (r) {
-                return '<td style="white-space:pre-line">' + esc(r[dim.key]) + "</td>";
-              })
-              .join("");
-            return "<tr><td class='matrix-dim-col'>" + esc(dim.label) + "</td>" + tds + "</tr>";
-          })
-          .join("");
+        const headCols = chosen.map(function (r) {
+          return "<th>" + trackBadge(r.track) + "<div style='margin-top:4px'>" + esc(r.model_family) + "</div><div class='muted-text'>" + esc(r.organization) + "</div></th>";
+        }).join("");
+        const bodyRows = dims.map(function (dim) {
+          const tds = chosen.map(function (r) {
+            return '<td style="white-space:pre-line">' + esc(r[dim.key]) + "</td>";
+          }).join("");
+          return "<tr><td class='matrix-dim-col'>" + esc(dim.label) + "</td>" + tds + "</tr>";
+        }).join("");
 
         matrixEl.innerHTML =
           selectorHtml +
           '<table class="matrix-table"><thead><tr><th class="matrix-dim-col">拆解维度</th>' +
-          headCols +
-          "</tr></thead><tbody>" +
-          bodyRows +
-          "</tbody></table>";
+          headCols + "</tr></thead><tbody>" + bodyRows + "</tbody></table>";
       }
 
       matrixEl.querySelectorAll(".js-matrix-chk").forEach(function (chk) {
@@ -554,14 +579,14 @@
   function openReportModal(rep) {
     const isEdit = Boolean(rep && rep.id);
     const d = rep || {
+      track: state.globalTrack || "posttrain",
       model_family: "",
       report_title: "",
       organization: "",
       release_period: "2026",
-      openness_tier: "Open-Weights-Report",
+      openness_tier: "Fully-Open",
       source_url: "",
       reading_status: "completed",
-      rating: 5,
       dim_architecture: "",
       dim_data_pipeline: "",
       dim_optimization_precision: "",
@@ -571,12 +596,18 @@
     };
 
     openModal(
-      isEdit ? "编辑 6 维技术报告拆解卡片" : "新建 6 维技术报告 / System Card 拆解",
-      '<div class="grid-2col">' +
-        '<label>模型家族名称 *<input type="text" name="model_family" class="input-text" required placeholder="如 DeepSeek-V4 / OLMo 3" value="' + esc(d.model_family) + '" /></label>' +
+      isEdit ? "编辑 6 维技术报告拆解卡片" : "新建全栈 6 维技术报告拆解",
+      '<div class="form-row-3">' +
+        '<label>所属赛道<select name="track" class="input-select">' +
+          '<option value="pretrain"' + (d.track === "pretrain" ? " selected" : "") + ">① 预训练 & Mid-train [主干]</option>" +
+          '<option value="posttrain"' + (d.track === "posttrain" ? " selected" : "") + ">② 后训练 & RL [主干]</option>" +
+          '<option value="eval_infer"' + (d.track === "eval_infer" ? " selected" : "") + ">③ 评测 · 推理 · 沙箱 [主干]</option>" +
+          '<option value="frontier_ext"' + (d.track === "frontier_ext" ? " selected" : "") + ">④ 高阶选修 (多模态/算子/记忆/压缩)</option>" +
+        "</select></label>" +
+        '<label>模型 / 算法体系名称 *<input type="text" name="model_family" class="input-text" required value="' + esc(d.model_family) + '" /></label>' +
         '<label>研发机构<input type="text" name="organization" class="input-text" value="' + esc(d.organization) + '" /></label>' +
       "</div>" +
-      '<label>技术报告 / 系统卡标题 *<input type="text" name="report_title" class="input-text" required value="' + esc(d.report_title) + '" /></label>' +
+      '<label>技术报告 / 论文标题 *<input type="text" name="report_title" class="input-text" required value="' + esc(d.report_title) + '" /></label>' +
       '<div class="form-row-3">' +
         '<label>开放层级<select name="openness_tier" class="input-select">' +
           '<option value="Fully-Open"' + (d.openness_tier === "Fully-Open" ? " selected" : "") + ">100% 全透明开源</option>" +
@@ -584,18 +615,14 @@
           '<option value="Closed-System-Card"' + (d.openness_tier === "Closed-System-Card" ? " selected" : "") + ">闭源 System/Model Card</option>" +
         "</select></label>" +
         '<label>发布时间<input type="text" name="release_period" class="input-text" value="' + esc(d.release_period) + '" /></label>' +
-        '<label>精读状态<select name="reading_status" class="input-select">' +
-          '<option value="in_progress"' + (d.reading_status === "in_progress" ? " selected" : "") + ">精读拆解中</option>" +
-          '<option value="completed"' + (d.reading_status === "completed" ? " selected" : "") + ">已完成精读</option>" +
-        "</select></label>" +
+        '<label>原文链接<input type="text" name="source_url" class="input-text" value="' + esc(d.source_url) + '" /></label>' +
       "</div>" +
-      '<label>原文链接 (arXiv / GitHub / System Card URL)<input type="text" name="source_url" class="input-text" value="' + esc(d.source_url) + '" /></label>' +
-      '<label>01 · 架构创新 (Attention / MoE / 位置编码)<textarea name="dim_architecture" class="input-textarea">' + esc(d.dim_architecture) + "</textarea></label>" +
-      '<label>02 · 数据工程与合成语料配比<textarea name="dim_data_pipeline" class="input-textarea">' + esc(d.dim_data_pipeline) + "</textarea></label>" +
-      '<label>03 · 优化器、学习率调度、低精度 (FP8) 与稳定性<textarea name="dim_optimization_precision" class="input-textarea">' + esc(d.dim_optimization_precision) + "</textarea></label>" +
-      '<label>04 · 分布式并行拓扑、KV 压缩与 MFU<textarea name="dim_distributed_infra" class="input-textarea">' + esc(d.dim_distributed_infra) + "</textarea></label>" +
-      '<label>05 · Mid-training、长上下文扩展与 RL 衔接<textarea name="dim_mid_training" class="input-textarea">' + esc(d.dim_mid_training) + "</textarea></label>" +
-      '<label>06 · 核心评测结论与小规模可复现启发<textarea name="dim_takeaways" class="input-textarea">' + esc(d.dim_takeaways) + "</textarea></label>",
+      '<label>01 · 架构 / 算法核心范式 (如 Attention/MoE 或 GRPO/DPO/PagedAttention)<textarea name="dim_architecture" class="input-textarea">' + esc(d.dim_architecture) + "</textarea></label>" +
+      '<label>02 · 数据管线与可验证奖励工程<textarea name="dim_data_pipeline" class="input-textarea">' + esc(d.dim_data_pipeline) + "</textarea></label>" +
+      '<label>03 · 优化器、精度、KL/Clip 稳定性与防坍塌<textarea name="dim_optimization_precision" class="input-textarea">' + esc(d.dim_optimization_precision) + "</textarea></label>" +
+      '<label>04 · 训推系统协同 (5D并行 或 vLLM+FSDP Rollout / 量化)<textarea name="dim_distributed_infra" class="input-textarea">' + esc(d.dim_distributed_infra) + "</textarea></label>" +
+      '<label>05 · 跨阶段衔接 (Mid-training / 冷启动 / 在线策略蒸馏)<textarea name="dim_mid_training" class="input-textarea">' + esc(d.dim_mid_training) + "</textarea></label>" +
+      '<label>06 · 核心评测结论与单卡 (H20/P800) 可复现启发<textarea name="dim_takeaways" class="input-textarea">' + esc(d.dim_takeaways) + "</textarea></label>",
       async function (formData) {
         if (isEdit) {
           await api("/api/reports/" + d.id, { method: "PUT", body: JSON.stringify(formData) });
@@ -614,8 +641,8 @@
   /* ---------------- 3. High-Signal Tracking Inbox ---------------- */
   async function loadSignals() {
     const params = [];
+    if (state.globalTrack) params.push("track=" + encodeURIComponent(state.globalTrack));
     if (state.signalStatus) params.push("triage_status=" + encodeURIComponent(state.signalStatus));
-    if (state.signalTopic) params.push("topic_tag=" + encodeURIComponent(state.signalTopic));
     const qs = params.length ? "?" + params.join("&") : "";
     const res = await api("/api/signals" + qs);
     state.signals = res.items;
@@ -625,7 +652,7 @@
   function renderSignals() {
     const container = document.getElementById("signalsContainer");
     if (!state.signals.length) {
-      container.innerHTML = '<div class="card muted-text">当前筛选条件下暂无前沿追踪信号。</div>';
+      container.innerHTML = '<div class="card muted-text">当前筛选条件下暂无追踪信号。</div>';
       return;
     }
 
@@ -633,45 +660,43 @@
       inbox: { text: "待分拣", cls: "tag-amber" },
       reading: { text: "研读中", cls: "tag-blue" },
       promoted: { text: "已闭环转化", cls: "tag-green" },
-      archived: { text: "已归档", cls: "tag-purple" },
     };
 
-    container.innerHTML = state.signals
-      .map(function (sig) {
-        const sb = statusBadge[sig.triage_status] || statusBadge.inbox;
-        const linkHtml = sig.url
-          ? '<a href="' + esc(sig.url) + '" target="_blank" style="color:#7eb0ff">' + esc(sig.source_type) + " ↗</a>"
-          : esc(sig.source_type);
+    container.innerHTML = state.signals.map(function (sig) {
+      const sb = statusBadge[sig.triage_status] || statusBadge.inbox;
+      const linkHtml = sig.url
+        ? '<a href="' + esc(sig.url) + '" target="_blank" style="color:#7eb0ff">' + esc(sig.source_type) + " ↗</a>"
+        : esc(sig.source_type);
 
-        return (
-          '<div class="signal-card">' +
-          '<div style="flex:1">' +
-          '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap">' +
+      return (
+        '<div class="signal-card">' +
+        '<div style="flex:1">' +
+        '<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px;flex-wrap:wrap">' +
+          trackBadge(sig.track) +
           '<span class="tag ' + sb.cls + '">' + sb.text + "</span>" +
           '<span class="tag tag-purple">' + esc(sig.topic_tag) + "</span>" +
-          '<span class="tag tag-blue">信噪评分 ' + sig.signal_score + "/5</span>" +
+          '<span class="tag tag-blue">信噪分 ' + sig.signal_score + "/5</span>" +
           '<span class="muted-text">' + linkHtml + " · " + esc(sig.source_org) + " · " + esc(sig.published_date) + "</span>" +
-          "</div>" +
-          '<h4 style="font-size:15px;color:#fff;margin-bottom:6px">' + esc(sig.title) + "</h4>" +
-          '<p style="font-size:13px;color:var(--text-sub)"><strong>核心信号提炼：</strong>' + esc(sig.core_signal) + "</p>" +
-          "</div>" +
-          '<div class="signal-actions">' +
+        "</div>" +
+        '<h4 style="font-size:15px;color:#fff;margin-bottom:6px">' + esc(sig.title) + "</h4>" +
+        '<p style="font-size:13px;color:var(--text-sub)"><strong>核心信号提炼：</strong>' + esc(sig.core_signal) + "</p>" +
+        "</div>" +
+        '<div class="signal-actions">' +
           '<button class="btn btn-sm btn-success js-sig-to-rep" data-id="' + sig.id + '">晋升为 6 维精读卡片 →</button>' +
-          '<button class="btn btn-sm btn-amber js-sig-to-exp" data-id="' + sig.id + '">转化为消融实验计划 →</button>' +
+          '<button class="btn btn-sm btn-amber js-sig-to-exp" data-id="' + sig.id + '">转化为单卡实验计划 →</button>' +
           '<div style="display:flex;gap:6px">' +
-          '<button class="btn btn-sm js-sig-reading" data-id="' + sig.id + '" style="flex:1">标为在读</button>' +
-          '<button class="btn btn-sm btn-danger js-sig-del" data-id="' + sig.id + '">删除</button>' +
+            '<button class="btn btn-sm js-sig-reading" data-id="' + sig.id + '" style="flex:1">标为在读</button>' +
+            '<button class="btn btn-sm btn-danger js-sig-del" data-id="' + sig.id + '">删除</button>' +
           "</div>" +
-          "</div>" +
-          "</div>"
-        );
-      })
-      .join("");
+        "</div>" +
+        "</div>"
+      );
+    }).join("");
 
     container.querySelectorAll(".js-sig-to-rep").forEach(function (btn) {
       btn.addEventListener("click", async function () {
         const res = await api("/api/signals/" + Number(btn.dataset.id) + "/promote-report", { method: "POST" });
-        toast("已晋升为 6 维精读草稿，正在打开编辑器完善 6 个维度！");
+        toast("已晋升为 6 维精读草稿！");
         await refreshDashboard();
         switchTab("reports");
         await loadReports();
@@ -682,7 +707,7 @@
     container.querySelectorAll(".js-sig-to-exp").forEach(function (btn) {
       btn.addEventListener("click", async function () {
         const res = await api("/api/signals/" + Number(btn.dataset.id) + "/promote-experiment", { method: "POST" });
-        toast("已生成消融实验计划 " + res.experiment.exp_code + "！");
+        toast("已生成单卡实验计划 " + res.experiment.exp_code + "！");
         await refreshDashboard();
         switchTab("lab");
       });
@@ -712,32 +737,32 @@
   }
 
   function openSignalModal() {
+    const defTrack = state.globalTrack || "posttrain";
     openModal(
-      "录入高信噪比前沿追踪信号",
-      '<label>论文 / 博客 / System Card 标题 *<input type="text" name="title" class="input-text" required placeholder="例如：Scaling Laws for FP4 Pretraining..." /></label>' +
+      "录入全栈高信噪比前沿信号",
       '<div class="form-row-3">' +
+        '<label>所属赛道<select name="track" class="input-select">' +
+          '<option value="pretrain"' + (defTrack === "pretrain" ? " selected" : "") + ">① 预训练 & Mid-train [主干]</option>" +
+          '<option value="posttrain"' + (defTrack === "posttrain" ? " selected" : "") + ">② 后训练 & RL [主干]</option>" +
+          '<option value="eval_infer"' + (defTrack === "eval_infer" ? " selected" : "") + ">③ 评测 · 推理 · 沙箱 [主干]</option>" +
+          '<option value="frontier_ext"' + (defTrack === "frontier_ext" ? " selected" : "") + ">④ 高阶选修 (多模态/算子/记忆/压缩)</option>" +
+        "</select></label>" +
         '<label>来源渠道<select name="source_type" class="input-select">' +
-          '<option value="arXiv">arXiv (cs.CL/LG/DC)</option>' +
-          '<option value="Open-Tech-Report">开源模型技术报告</option>' +
-          '<option value="System-Card">闭源大厂 System/Model Card</option>' +
-          '<option value="MLSys/Conf">MLSys / NeurIPS / ICML / ICLR</option>' +
-          '<option value="Tech-Blog">一线工程团队深度博客</option>' +
+          '<option value="arXiv">arXiv</option>' +
+          '<option value="Open-Tech-Report">开源技术报告</option>' +
+          '<option value="System-Card">闭源 System Card</option>' +
+          '<option value="MLSys/Conf">MLSys / 顶会</option>' +
+          '<option value="Tech-Blog">工程团队博客</option>' +
         "</select></label>" +
-        '<label>追踪主题标签<select name="topic_tag" class="input-select">' +
-          '<option value="MoE">MoE</option>' +
-          '<option value="Hybrid-Attention">Hybrid-Attention</option>' +
-          '<option value="Optimizer/FP8">Optimizer/FP8</option>' +
-          '<option value="Data/Mid-training">Data/Mid-training</option>' +
-          '<option value="Scaling/Infra">Scaling/Infra</option>' +
-          '<option value="Agentic-Pretrain">Agentic-Pretrain</option>' +
-        "</select></label>" +
-        '<label>信噪价值分 (1-5)<input type="number" name="signal_score" class="input-text" min="1" max="5" value="5" /></label>' +
+        '<label>主题标签<input type="text" name="topic_tag" class="input-text" value="GRPO / RLVR" /></label>' +
       "</div>" +
-      '<div class="grid-2col">' +
-        '<label>发布机构 / 作者团队<input type="text" name="source_org" class="input-text" placeholder="如 DeepSeek / AI2 / Anthropic" /></label>' +
-        '<label>链接 URL (可选)<input type="text" name="url" class="input-text" /></label>' +
+      '<label>论文 / 报告标题 *<input type="text" name="title" class="input-text" required /></label>' +
+      '<div class="form-row-3">' +
+        '<label>发布团队<input type="text" name="source_org" class="input-text" placeholder="如 DeepSeek / AI2" /></label>' +
+        '<label>链接 URL<input type="text" name="url" class="input-text" /></label>' +
+        '<label>信噪分 (1-5)<input type="number" name="signal_score" class="input-text" min="1" max="5" value="5" /></label>' +
       "</div>" +
-      '<label>一句话核心预训练信号提炼 *<textarea name="core_signal" class="input-textarea" required placeholder="这篇文章解决了什么真实瓶颈？或从闭源 System Card 反推出了什么训练趋势？"></textarea></label>',
+      '<label>一句话核心技术信号提炼 *<textarea name="core_signal" class="input-textarea" required></textarea></label>',
       async function (formData) {
         await api("/api/signals", { method: "POST", body: JSON.stringify(formData) });
         toast("新前沿信号已进入追踪池");
@@ -747,19 +772,78 @@
     );
   }
 
-  /* ---------------- 4. Compute/VRAM Calculator & Ablation Lab ---------------- */
-  async function runCalculator() {
+  /* ---------------- 4. Dual-Mode Calculator & Experiments ---------------- */
+  function setCalcMode(mode) {
+    state.calcMode = mode;
+    document.getElementById("calcModePost").classList.toggle("active", mode === "post");
+    document.getElementById("calcModePre").classList.toggle("active", mode === "pre");
+    document.getElementById("postCalcPanel").classList.toggle("hidden", mode !== "post");
+    document.getElementById("preCalcPanel").classList.toggle("hidden", mode !== "pre");
+    if (mode === "post") runPostCalculator();
+    else runPreCalculator();
+  }
+
+  async function runPostCalculator() {
+    const payload = {
+      algo: document.getElementById("postAlgo").value,
+      tuning_mode: document.getElementById("postTuningMode").value,
+      model_params_b: Number(document.getElementById("postModelB").value) || 4.0,
+      hw_preset: document.getElementById("postHwPreset").value,
+      num_prompts: Number(document.getElementById("postPrompts").value) || 1500,
+      group_size: Number(document.getElementById("postGroupG").value) || 8,
+      max_seq_len: Number(document.getElementById("postMaxSeq").value) || 4096,
+      rollout_batch_prompts: 8,
+    };
+    const res = await api("/api/calculator/posttrain", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    state.lastPostCalc = { input: payload, output: res };
+
+    const b = res.vram_breakdown_gb;
+    const tot = Math.max(0.1, res.vram_per_gpu_gb);
+    const pct = function (v) { return Math.max(2, Math.round((v / tot) * 100)); };
+    const vramColor = res.fit_96gb ? "var(--accent-green)" : "var(--accent-red)";
+
+    document.getElementById("postCalcResultBox").innerHTML =
+      '<div class="calc-kpi-grid">' +
+        '<div class="calc-kpi"><div class="calc-kpi-label">预估借卡总耗时</div><div class="calc-kpi-val">' + res.total_hours + " 小时</div></div>" +
+        '<div class="calc-kpi"><div class="calc-kpi-label">采样 vs 更新耗时拆分</div><div class="calc-kpi-val" style="font-size:13.5px">采样 ' + res.rollout_hours + "h (" + res.rollout_share_pct + "%) / 更新 " + res.update_hours + "h</div></div>" +
+        '<div class="calc-kpi"><div class="calc-kpi-label">96GB 单卡峰值显存</div><div class="calc-kpi-val" style="color:' + vramColor + '">' + res.vram_per_gpu_gb + " GB</div></div>" +
+      "</div>" +
+      "<div>" +
+        '<div style="display:flex;justify-content:space-between;font-size:12px"><span>后训练显存账本 (' + esc(res.algo) + " · " + esc(res.tuning_mode) + ')</span><span>总采样/训练量 ' + res.total_tokens_m + "M Tokens</span></div>" +
+        '<div class="vram-bar">' +
+          '<div style="width:' + pct(b.policy_weights) + '%;background:#4f8cff" title="Policy权重"></div>' +
+          (b.ref_weights > 0 ? '<div style="width:' + pct(b.ref_weights) + '%;background:#f87171" title="Reference模型权重"></div>' : "") +
+          '<div style="width:' + pct(b.gradients_and_opt) + '%;background:#f5b041" title="梯度与优化器"></div>' +
+          '<div style="width:' + pct(b.kv_cache_and_act) + '%;background:#2dd4a7" title="Rollout KV Cache 与激活"></div>' +
+          '<div style="width:' + pct(b.runtime_overhead) + '%;background:#64748b" title="框架开销"></div>' +
+        "</div>" +
+        '<div class="vram-legend">' +
+          "<span><b style='color:#4f8cff'>■</b> 策略权重 " + b.policy_weights + "G</span>" +
+          "<span><b style='color:#f87171'>■</b> 参考模型 " + b.ref_weights + "G</span>" +
+          "<span><b style='color:#f5b041'>■</b> 梯度+优化器 " + b.gradients_and_opt + "G</span>" +
+          "<span><b style='color:#2dd4a7'>■</b> KV Cache+激活 " + b.kv_cache_and_act + "G</span>" +
+        "</div>" +
+      "</div>" +
+      '<div style="font-size:12.5px;padding:8px 10px;background:var(--bg-card);border-radius:6px;border-left:3px solid ' + vramColor + '">' +
+        "<strong>选卡与调优诊断：</strong>" + esc(res.diagnosis) +
+      "</div>";
+  }
+
+  async function runPreCalculator() {
     const seqPreset = document.getElementById("calcSeqPreset").value.split("x");
     const payload = {
-      total_params_m: Number(document.getElementById("calcTotalParams").value) || 350,
-      active_params_m: Number(document.getElementById("calcActiveParams").value) || 350,
-      tokens_b: Number(document.getElementById("calcTokensB").value) || 7.0,
+      total_params_m: Number(document.getElementById("calcTotalParams").value) || 60,
+      active_params_m: Number(document.getElementById("calcActiveParams").value) || 60,
+      tokens_b: Number(document.getElementById("calcTokensB").value) || 0.6,
       precision: document.getElementById("calcPrecision").value,
       optimizer: document.getElementById("calcOptimizer").value,
       zero_stage: Number(document.getElementById("calcZero").value),
-      num_gpus: Number(document.getElementById("calcNumGpus").value) || 8,
-      gpu_peak_tflops: Number(document.getElementById("calcGpuPeak").value) || 312,
-      mfu_pct: Number(document.getElementById("calcMfu").value) || 48,
+      num_gpus: Number(document.getElementById("calcNumGpus").value) || 1,
+      gpu_peak_tflops: Number(document.getElementById("calcGpuPeak").value) || 148,
+      mfu_pct: Number(document.getElementById("calcMfu").value) || 45,
       micro_batch: Number(seqPreset[0]),
       seq_len: Number(seqPreset[1]),
       activation_checkpointing: true,
@@ -769,7 +853,7 @@
       method: "POST",
       body: JSON.stringify(payload),
     });
-    state.lastCalc = { input: payload, output: res };
+    state.lastPreCalc = { input: payload, output: res };
 
     const b = res.vram_breakdown_gb;
     const totalVram = Math.max(0.1, res.vram_per_gpu_gb);
@@ -778,33 +862,33 @@
     document.getElementById("calcResultBox").innerHTML =
       '<div class="calc-kpi-grid">' +
         '<div class="calc-kpi"><div class="calc-kpi-label">总训练算力 (6·N_act·D)</div><div class="calc-kpi-val">' + esc(res.total_flops_sci) + "</div></div>" +
-        '<div class="calc-kpi"><div class="calc-kpi-label">预估训练耗时</div><div class="calc-kpi-val">' + res.wall_hours + " h (" + res.wall_days + " 天)</div></div>" +
+        '<div class="calc-kpi"><div class="calc-kpi-label">预估借卡耗时</div><div class="calc-kpi-val">' + res.wall_hours + " 小时</div></div>" +
         '<div class="calc-kpi"><div class="calc-kpi-label">预估单卡显存峰值</div><div class="calc-kpi-val" style="color:var(--accent-green)">' + res.vram_per_gpu_gb + " GB</div></div>" +
       "</div>" +
       "<div>" +
-        '<div style="display:flex;justify-content:space-between;font-size:12px"><span>单卡显存分布账本 (开启 Activation Checkpointing)</span><span>总计 ' + res.gpu_hours + " GPU·Hours</span></div>" +
+        '<div style="display:flex;justify-content:space-between;font-size:12px"><span>预训练显存分布账本</span><span>总计 ' + res.gpu_hours + " GPU·Hours</span></div>" +
         '<div class="vram-bar">' +
-          '<div style="width:' + pct(b.weights) + '%;background:#4f8cff" title="参数权重"></div>' +
-          '<div style="width:' + pct(b.gradients) + '%;background:#a78bfa" title="梯度"></div>' +
-          '<div style="width:' + pct(b.optimizer_states) + '%;background:#f5b041" title="优化器状态"></div>' +
-          '<div style="width:' + pct(b.activations) + '%;background:#2dd4a7" title="激活值"></div>' +
-          '<div style="width:' + pct(b.runtime_overhead) + '%;background:#64748b" title="运行时开销"></div>' +
+          '<div style="width:' + pct(b.weights) + '%;background:#4f8cff"></div>' +
+          '<div style="width:' + pct(b.gradients) + '%;background:#a78bfa"></div>' +
+          '<div style="width:' + pct(b.optimizer_states) + '%;background:#f5b041"></div>' +
+          '<div style="width:' + pct(b.activations) + '%;background:#2dd4a7"></div>' +
+          '<div style="width:' + pct(b.runtime_overhead) + '%;background:#64748b"></div>' +
         "</div>" +
         '<div class="vram-legend">' +
           "<span><b style='color:#4f8cff'>■</b> 权重 " + b.weights + "G</span>" +
           "<span><b style='color:#a78bfa'>■</b> 梯度 " + b.gradients + "G</span>" +
           "<span><b style='color:#f5b041'>■</b> 优化器 " + b.optimizer_states + "G</span>" +
           "<span><b style='color:#2dd4a7'>■</b> 激活 " + b.activations + "G</span>" +
-          "<span><b style='color:#94a3b8'>■</b> 通信/缓存 " + b.runtime_overhead + "G</span>" +
         "</div>" +
       "</div>" +
       '<div style="font-size:12.5px;padding:8px 10px;background:var(--bg-card);border-radius:6px;border-left:3px solid var(--primary)">' +
-        "<strong>数据/激活参数比 (" + res.tokens_per_active_param + " Tokens/Param)：</strong>" + esc(res.scaling_regime) +
+        "<strong>数据/参数比 (" + res.tokens_per_active_param + "x)：</strong>" + esc(res.scaling_regime) +
       "</div>";
   }
 
   async function loadExperiments() {
-    const res = await api("/api/experiments");
+    const qs = state.globalTrack ? ("?track=" + encodeURIComponent(state.globalTrack)) : "";
+    const res = await api("/api/experiments" + qs);
     state.experiments = res.items;
     renderExperiments();
   }
@@ -813,47 +897,44 @@
     const container = document.getElementById("experimentsContainer");
     const statusMap = {
       planned: { text: "计划待跑", cls: "tag-blue" },
-      running: { text: "训练进行中", cls: "tag-purple" },
+      running: { text: "运行中", cls: "tag-purple" },
       completed: { text: "已完成验证", cls: "tag-green" },
-      pitfall_logged: { text: "踩坑已复盘 (Loss Spike)", cls: "tag-amber" },
+      pitfall_logged: { text: "踩坑已复盘", cls: "tag-amber" },
     };
 
-    container.innerHTML = state.experiments
-      .map(function (exp) {
-        const st = statusMap[exp.status] || statusMap.planned;
-        const ratio = exp.active_params_m ? ((exp.tokens_b * 1000.0) / exp.active_params_m).toFixed(1) : "-";
-        return (
-          '<div class="exp-card">' +
-          '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">' +
-          "<div>" +
-          '<div style="display:flex;gap:8px;align-items:center;margin-bottom:5px;flex-wrap:wrap">' +
+    container.innerHTML = state.experiments.map(function (exp) {
+      const st = statusMap[exp.status] || statusMap.planned;
+      const metricLabel = exp.track === "posttrain" ? "Val Loss / 平均 Reward" : "Val Loss";
+      return (
+        '<div class="exp-card">' +
+        '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">' +
+        "<div>" +
+        '<div style="display:flex;gap:8px;align-items:center;margin-bottom:5px;flex-wrap:wrap">' +
+          trackBadge(exp.track) +
           '<span class="tag tag-purple">' + esc(exp.exp_code) + "</span>" +
           '<span class="tag ' + st.cls + '">' + st.text + "</span>" +
-          '<span class="muted-text">Stage ' + exp.stage + " · " + esc(exp.precision_spec) + " · " + esc(exp.parallel_spec) + "</span>" +
-          "</div>" +
-          '<h4 style="font-size:15px;color:#fff">' + esc(exp.title) + "</h4>" +
-          "</div>" +
-          '<div style="display:flex;gap:6px">' +
+        "</div>" +
+        '<h4 style="font-size:15px;color:#fff">' + esc(exp.title) + "</h4>" +
+        "</div>" +
+        '<div style="display:flex;gap:6px">' +
           '<button class="btn btn-sm js-exp-edit" data-id="' + exp.id + '">编辑/复盘</button>' +
           '<button class="btn btn-sm btn-danger js-exp-del" data-id="' + exp.id + '">删除</button>' +
-          "</div>" +
-          "</div>" +
-          '<div style="font-size:12.5px;color:var(--text-sub)">' +
-          "<strong>配置：</strong>总参 " + exp.model_params_m + "M (激活 " + exp.active_params_m + "M) · " +
-          exp.tokens_b + "B Tokens (" + ratio + "x) · " + esc(exp.optimizer_spec) + " · " + esc(exp.hardware_spec) +
-          "</div>" +
-          '<div style="font-size:12.5px;color:var(--text-sub)">' +
-          "<strong>算力与指标：</strong>" + esc(exp.est_flops || "-") + " · 单卡预估 " + (exp.est_vram_gb || "-") + " GB · " +
-          "<strong>Val Loss:</strong> " + (exp.val_loss !== null ? exp.val_loss : "待测") + " · " +
-          "<strong>实测 MFU:</strong> " + (exp.achieved_mfu !== null ? exp.achieved_mfu + "%" : "待测") +
-          "</div>" +
-          '<div style="font-size:13px"><strong>实验假设：</strong>' + esc(exp.hypothesis) + "</div>" +
-          (exp.pitfall_postmortem ? '<div class="pitfall-box"><strong>踩坑与稳定性复盘：</strong>' + esc(exp.pitfall_postmortem) + "</div>" : "") +
-          (exp.conclusion ? '<div class="conclusion-box"><strong>实验结论：</strong>' + esc(exp.conclusion) + "</div>" : "") +
-          "</div>"
-        );
-      })
-      .join("");
+        "</div>" +
+        "</div>" +
+        '<div style="font-size:12.5px;color:var(--text-sub)">' +
+          "<strong>配置：</strong>" + exp.model_params_m + "M 参数 · " + esc(exp.optimizer_spec) + " · " + esc(exp.hardware_spec) +
+        "</div>" +
+        '<div style="font-size:12.5px;color:var(--text-sub)">' +
+          "<strong>预算与指标：</strong>" + esc(exp.est_flops || "-") + " · 显存 ~" + (exp.est_vram_gb || "-") + " GB · " +
+          "<strong>" + metricLabel + ":</strong> " + (exp.val_loss !== null ? exp.val_loss : "待测") + " · " +
+          "<strong>MFU/吞吐:</strong> " + (exp.achieved_mfu !== null ? exp.achieved_mfu + "%" : "待测") +
+        "</div>" +
+        '<div style="font-size:13px"><strong>核心假设：</strong>' + esc(exp.hypothesis) + "</div>" +
+        (exp.pitfall_postmortem ? '<div class="pitfall-box"><strong>踩坑与稳定性复盘：</strong>' + esc(exp.pitfall_postmortem) + "</div>" : "") +
+        (exp.conclusion ? '<div class="conclusion-box"><strong>实验结论：</strong>' + esc(exp.conclusion) + "</div>" : "") +
+        "</div>"
+      );
+    }).join("");
 
     container.querySelectorAll(".js-exp-edit").forEach(function (btn) {
       btn.addEventListener("click", function () {
@@ -876,19 +957,20 @@
   function openExperimentModal(exp) {
     const isEdit = Boolean(exp && exp.id);
     const d = exp || {
+      track: state.globalTrack || "posttrain",
       title: "",
       stage: 2,
       hypothesis: "",
-      model_params_m: 124,
-      active_params_m: 124,
-      tokens_b: 2.5,
-      architecture_spec: "RoPE + RMSNorm + SwiGLU",
-      optimizer_spec: "AdamW",
+      model_params_m: 1500,
+      active_params_m: 1500,
+      tokens_b: 0.05,
+      architecture_spec: "Qwen3 / OLMo Base",
+      optimizer_spec: "GRPO (G=8, Clip-Higher)",
       precision_spec: "BF16",
-      parallel_spec: "FSDP (ZeRO-2)",
-      hardware_spec: "8x GPU",
+      parallel_spec: "Single 96GB Card",
+      hardware_spec: "1x H20 96GB",
       est_flops: "",
-      est_vram_gb: 0,
+      est_vram_gb: 20,
       val_loss: "",
       achieved_mfu: "",
       status: "planned",
@@ -897,34 +979,40 @@
     };
 
     openModal(
-      isEdit ? "更新实验结果与 Loss Spike 复盘 (" + d.exp_code + ")" : "新建小规模预训练 / 消融实验方案",
-      '<label>实验名称 *<input type="text" name="title" class="input-text" required value="' + esc(d.title) + '" /></label>' +
-      '<div class="form-row-4">' +
-        '<label>总参数 (M)<input type="number" step="0.1" name="model_params_m" class="input-text" value="' + esc(d.model_params_m) + '" /></label>' +
-        '<label>激活参数 (M)<input type="number" step="0.1" name="active_params_m" class="input-text" value="' + esc(d.active_params_m) + '" /></label>' +
-        '<label>训练 Tokens (B)<input type="number" step="0.1" name="tokens_b" class="input-text" value="' + esc(d.tokens_b) + '" /></label>' +
+      isEdit ? "更新实验结果与踩坑复盘 (" + d.exp_code + ")" : "新建全栈实验方案",
+      '<div class="form-row-3">' +
+        '<label>所属赛道<select name="track" class="input-select">' +
+          '<option value="pretrain"' + (d.track === "pretrain" ? " selected" : "") + ">① 预训练 & Mid-train [主干]</option>" +
+          '<option value="posttrain"' + (d.track === "posttrain" ? " selected" : "") + ">② 后训练 & RL [主干]</option>" +
+          '<option value="eval_infer"' + (d.track === "eval_infer" ? " selected" : "") + ">③ 评测 · 推理 · 沙箱 [主干]</option>" +
+          '<option value="frontier_ext"' + (d.track === "frontier_ext" ? " selected" : "") + ">④ 高阶选修 (多模态/算子/记忆/压缩)</option>" +
+        "</select></label>" +
         '<label>状态<select name="status" class="input-select">' +
           '<option value="planned"' + (d.status === "planned" ? " selected" : "") + ">计划待跑</option>" +
-          '<option value="running"' + (d.status === "running" ? " selected" : "") + ">训练进行中</option>" +
+          '<option value="running"' + (d.status === "running" ? " selected" : "") + ">运行中</option>" +
           '<option value="completed"' + (d.status === "completed" ? " selected" : "") + ">已完成验证</option>" +
           '<option value="pitfall_logged"' + (d.status === "pitfall_logged" ? " selected" : "") + ">踩坑复盘</option>" +
         "</select></label>" +
+        '<label>硬件规格<input type="text" name="hardware_spec" class="input-text" value="' + esc(d.hardware_spec) + '" /></label>' +
       "</div>" +
-      '<div class="form-row-3">' +
-        '<label>架构规格<input type="text" name="architecture_spec" class="input-text" value="' + esc(d.architecture_spec) + '" /></label>' +
-        '<label>优化器与超参<input type="text" name="optimizer_spec" class="input-text" value="' + esc(d.optimizer_spec) + '" /></label>' +
-        '<label>精度 / 并行策略<input type="text" name="parallel_spec" class="input-text" value="' + esc(d.parallel_spec) + '" /></label>' +
-      "</div>" +
+      '<label>实验名称 *<input type="text" name="title" class="input-text" required value="' + esc(d.title) + '" /></label>' +
       '<div class="form-row-4">' +
-        '<label>训练精度<input type="text" name="precision_spec" class="input-text" value="' + esc(d.precision_spec) + '" /></label>' +
-        '<label>硬件集群<input type="text" name="hardware_spec" class="input-text" value="' + esc(d.hardware_spec) + '" /></label>' +
-        '<label>最终 Val Loss<input type="number" step="0.001" name="val_loss" class="input-text" value="' + esc(d.val_loss !== null ? d.val_loss : "") + '" /></label>' +
+        '<label>模型参数 (M)<input type="number" step="0.1" name="model_params_m" class="input-text" value="' + esc(d.model_params_m) + '" /></label>' +
+        '<label>激活参数 (M)<input type="number" step="0.1" name="active_params_m" class="input-text" value="' + esc(d.active_params_m) + '" /></label>' +
+        '<label>Val Loss / Reward<input type="number" step="0.001" name="val_loss" class="input-text" value="' + esc(d.val_loss !== null ? d.val_loss : "") + '" /></label>' +
         '<label>实测 MFU (%)<input type="number" step="0.1" name="achieved_mfu" class="input-text" value="' + esc(d.achieved_mfu !== null ? d.achieved_mfu : "") + '" /></label>' +
       "</div>" +
+      '<div class="form-row-3">' +
+        '<label>模型/框架规格<input type="text" name="architecture_spec" class="input-text" value="' + esc(d.architecture_spec) + '" /></label>' +
+        '<label>优化器 / RL 策略<input type="text" name="optimizer_spec" class="input-text" value="' + esc(d.optimizer_spec) + '" /></label>' +
+        '<label>训练/采样 Tokens (B)<input type="number" step="0.01" name="tokens_b" class="input-text" value="' + esc(d.tokens_b) + '" /></label>' +
+      "</div>" +
+      '<input type="hidden" name="precision_spec" value="' + esc(d.precision_spec) + '" />' +
+      '<input type="hidden" name="parallel_spec" value="' + esc(d.parallel_spec) + '" />' +
       '<input type="hidden" name="est_flops" value="' + esc(d.est_flops) + '" />' +
       '<input type="hidden" name="est_vram_gb" value="' + esc(d.est_vram_gb) + '" />' +
       '<label>实验核心假设 (Hypothesis)<textarea name="hypothesis" class="input-textarea">' + esc(d.hypothesis) + "</textarea></label>" +
-      '<label>踩坑与稳定性复盘 (Loss Spike / Grad Norm / 通信瓶颈)<textarea name="pitfall_postmortem" class="input-textarea">' + esc(d.pitfall_postmortem) + "</textarea></label>" +
+      '<label>踩坑复盘 (Loss Spike / 策略熵崩 / Reward Hacking / 污染排查)<textarea name="pitfall_postmortem" class="input-textarea">' + esc(d.pitfall_postmortem) + "</textarea></label>" +
       '<label>最终结论与可迁移规律<textarea name="conclusion" class="input-textarea">' + esc(d.conclusion) + "</textarea></label>",
       async function (formData) {
         if (isEdit) {
@@ -940,14 +1028,12 @@
     );
   }
 
-  /* ---------------- 5. Export Vault ---------------- */
   async function exportVault() {
     const res = await api("/api/export", { method: "POST" });
-    toast("导出成功！已同步生成 " + res.file_count + " 个 Markdown 文件至 knowledge-vault/");
+    toast("全栈知识库导出成功！共更新 " + res.file_count + " 个 Markdown 文件至 knowledge-vault/");
     refreshDashboard();
   }
 
-  /* ---------------- Modal Engine ---------------- */
   function openModal(title, innerHtml, onSubmit) {
     const backdrop = document.getElementById("modalBackdrop");
     const form = document.getElementById("modalForm");
@@ -959,15 +1045,12 @@
       '<button type="submit" class="btn btn-primary">保存至 SQLite</button>' +
       "</div>";
     backdrop.classList.remove("hidden");
-
     document.getElementById("modalCancelBtn").onclick = closeModal;
     form.onsubmit = async function (e) {
       e.preventDefault();
       const fd = new FormData(form);
       const obj = {};
-      fd.forEach(function (val, key) {
-        obj[key] = val;
-      });
+      fd.forEach(function (val, key) { obj[key] = val; });
       await onSubmit(obj);
       closeModal();
     };
@@ -977,24 +1060,21 @@
     document.getElementById("modalBackdrop").classList.add("hidden");
   }
 
-  /* ---------------- Wire Events ---------------- */
   function initEvents() {
     document.querySelectorAll(".nav-btn").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        switchTab(btn.dataset.tab);
-      });
+      btn.addEventListener("click", function () { switchTab(btn.dataset.tab); });
     });
-
     document.querySelectorAll("[data-goto]").forEach(function (btn) {
-      btn.addEventListener("click", function () {
-        switchTab(btn.dataset.goto);
-      });
+      btn.addEventListener("click", function () { switchTab(btn.dataset.goto); });
+    });
+    document.querySelectorAll("#globalTrackBar .chip").forEach(function (chip) {
+      chip.addEventListener("click", function () { setGlobalTrack(chip.dataset.track); });
     });
 
     document.getElementById("btnExportVault").addEventListener("click", exportVault);
     document.getElementById("modalCloseBtn").addEventListener("click", closeModal);
 
-    // Roadmap filters
+    // Roadmap
     document.querySelectorAll("#roadmapStageFilters .chip").forEach(function (chip) {
       chip.addEventListener("click", function () {
         document.querySelectorAll("#roadmapStageFilters .chip").forEach(function (c) { c.classList.remove("active"); });
@@ -1007,11 +1087,9 @@
       state.roadmapPillar = e.target.value;
       loadRoadmap();
     });
-    document.getElementById("btnNewRoadmap").addEventListener("click", function () {
-      openRoadmapModal(null);
-    });
+    document.getElementById("btnNewRoadmap").addEventListener("click", function () { openRoadmapModal(null); });
 
-    // Reports filters & view switcher
+    // Reports
     document.getElementById("viewModeCards").addEventListener("click", function () {
       state.reportViewMode = "cards";
       document.getElementById("viewModeCards").classList.add("active");
@@ -1024,17 +1102,11 @@
       document.getElementById("viewModeCards").classList.remove("active");
       renderReports();
     });
-    document.getElementById("reportSearchInput").addEventListener("input", function () {
-      loadReports();
-    });
-    document.getElementById("reportTierFilter").addEventListener("change", function () {
-      loadReports();
-    });
-    document.getElementById("btnNewReport").addEventListener("click", function () {
-      openReportModal(null);
-    });
+    document.getElementById("reportSearchInput").addEventListener("input", loadReports);
+    document.getElementById("reportTierFilter").addEventListener("change", loadReports);
+    document.getElementById("btnNewReport").addEventListener("click", function () { openReportModal(null); });
 
-    // Signals filters
+    // Signals
     document.querySelectorAll("#signalStatusFilters .chip").forEach(function (chip) {
       chip.addEventListener("click", function () {
         document.querySelectorAll("#signalStatusFilters .chip").forEach(function (c) { c.classList.remove("active"); });
@@ -1043,51 +1115,78 @@
         loadSignals();
       });
     });
-    document.getElementById("signalTopicFilter").addEventListener("change", function (e) {
-      state.signalTopic = e.target.value;
-      loadSignals();
-    });
     document.getElementById("btnNewSignal").addEventListener("click", openSignalModal);
 
-    // Calculator live triggers
+    // Dual-Mode Calculator
+    document.getElementById("calcModePost").addEventListener("click", function () { setCalcMode("post"); });
+    document.getElementById("calcModePre").addEventListener("click", function () { setCalcMode("pre"); });
+
+    ["postAlgo", "postTuningMode", "postModelB", "postHwPreset", "postPrompts", "postGroupG", "postMaxSeq"].forEach(function (id) {
+      document.getElementById(id).addEventListener("input", runPostCalculator);
+      document.getElementById(id).addEventListener("change", runPostCalculator);
+    });
+
     [
       "calcTotalParams", "calcActiveParams", "calcTokensB", "calcPrecision",
       "calcOptimizer", "calcZero", "calcNumGpus", "calcGpuPeak", "calcMfu", "calcSeqPreset",
     ].forEach(function (id) {
-      document.getElementById(id).addEventListener("input", runCalculator);
-      document.getElementById(id).addEventListener("change", runCalculator);
+      document.getElementById(id).addEventListener("input", runPreCalculator);
+      document.getElementById(id).addEventListener("change", runPreCalculator);
     });
 
     document.getElementById("btnSaveCalcToExp").addEventListener("click", function () {
-      if (!state.lastCalc) return;
-      const inp = state.lastCalc.input;
-      const out = state.lastCalc.output;
-      const isMoe = inp.active_params_m < inp.total_params_m;
-      openExperimentModal({
-        title: (isMoe ? (inp.total_params_m + "M-A" + inp.active_params_m + "M MoE") : (inp.total_params_m + "M Dense")) + " 预训练推演实验 (" + inp.tokens_b + "B Tokens)",
-        stage: 2,
-        hypothesis: "算力预算 " + out.total_flops_sci + " (" + out.tokens_per_active_param + " Tokens/Param)，预计耗时 " + out.wall_hours + " 小时。",
-        model_params_m: inp.total_params_m,
-        active_params_m: inp.active_params_m,
-        tokens_b: inp.tokens_b,
-        architecture_spec: isMoe ? "Fine-grained MoE Transformer" : "Dense Pre-Norm Transformer",
-        optimizer_spec: inp.optimizer,
-        precision_spec: inp.precision,
-        parallel_spec: "ZeRO-" + inp.zero_stage,
-        hardware_spec: inp.num_gpus + "x GPU (" + inp.gpu_peak_tflops + " TFLOPs)",
-        est_flops: out.total_flops_sci,
-        est_vram_gb: out.vram_per_gpu_gb,
-        val_loss: null,
-        achieved_mfu: null,
-        status: "planned",
-        pitfall_postmortem: "",
-        conclusion: "",
-      });
+      if (state.calcMode === "post" && state.lastPostCalc) {
+        const inp = state.lastPostCalc.input;
+        const out = state.lastPostCalc.output;
+        openExperimentModal({
+          track: "posttrain",
+          title: inp.model_params_b + "B 基座 " + inp.algo + " (" + inp.tuning_mode + ") 单卡后训练实验",
+          stage: inp.algo === "GRPO" ? 3 : 2,
+          hypothesis: "总耗时预估 " + out.total_hours + "h (采样占比 " + out.rollout_share_pct + "%)，峰值显存 " + out.vram_per_gpu_gb + " GB。诊断：" + out.diagnosis,
+          model_params_m: inp.model_params_b * 1000,
+          active_params_m: inp.model_params_b * 1000,
+          tokens_b: Number((out.total_tokens_m / 1000.0).toFixed(3)),
+          architecture_spec: inp.model_params_b + "B Base (" + inp.tuning_mode + ")",
+          optimizer_spec: inp.algo + (inp.algo === "GRPO" ? (" G=" + inp.group_size) : ""),
+          precision_spec: "BF16",
+          parallel_spec: "Single 96GB Card",
+          hardware_spec: out.hw_name,
+          est_flops: "Rollout " + out.rollout_hours + "h + Update " + out.update_hours + "h",
+          est_vram_gb: out.vram_per_gpu_gb,
+          val_loss: null,
+          achieved_mfu: null,
+          status: "planned",
+          pitfall_postmortem: "",
+          conclusion: "",
+        });
+      } else if (state.lastPreCalc) {
+        const inp = state.lastPreCalc.input;
+        const out = state.lastPreCalc.output;
+        openExperimentModal({
+          track: "pretrain",
+          title: inp.total_params_m + "M 预训练消融实验 (" + inp.tokens_b + "B Tokens)",
+          stage: 2,
+          hypothesis: "算力预算 " + out.total_flops_sci + "，预计耗时 " + out.wall_hours + "h。",
+          model_params_m: inp.total_params_m,
+          active_params_m: inp.active_params_m,
+          tokens_b: inp.tokens_b,
+          architecture_spec: "Modern Pre-Norm Transformer",
+          optimizer_spec: inp.optimizer,
+          precision_spec: inp.precision,
+          parallel_spec: "ZeRO-" + inp.zero_stage,
+          hardware_spec: inp.num_gpus + "x GPU (" + inp.gpu_peak_tflops + " TF)",
+          est_flops: out.total_flops_sci,
+          est_vram_gb: out.vram_per_gpu_gb,
+          val_loss: null,
+          achieved_mfu: null,
+          status: "planned",
+          pitfall_postmortem: "",
+          conclusion: "",
+        });
+      }
     });
 
-    document.getElementById("btnNewExperiment").addEventListener("click", function () {
-      openExperimentModal(null);
-    });
+    document.getElementById("btnNewExperiment").addEventListener("click", function () { openExperimentModal(null); });
   }
 
   document.addEventListener("DOMContentLoaded", function () {

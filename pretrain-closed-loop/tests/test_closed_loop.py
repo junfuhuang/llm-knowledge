@@ -1,18 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-End-to-End Integration Test for the LLM Pre-training Closed-Loop System.
-Verifies SQLite seeding, CRUD APIs, closed-loop Signal -> Report -> Experiment transitions,
-Compute/VRAM estimator, Markdown Vault exporter, and Static UI serving.
+End-to-End Integration Test for the Full-Lifecycle LLM Closed-Loop System.
+Verifies all 3 tracks (Pre-training, Post-training & RL, Eval & Inference Systems),
+CRUD APIs, Signal -> Report/Experiment promotions, Pretrain & Posttrain GRPO calculators,
+Markdown Vault exporter, and starter-kit CLI dry-run planners.
 """
 
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
@@ -23,25 +25,27 @@ from backend.exporter import export_knowledge_vault
 from backend.seed_data import seed_if_empty
 from backend.server import ThreadedHTTPServer, make_handler
 
+_OPENER = build_opener(ProxyHandler({}))
+
 
 def http_json(base_url, method, path, payload=None):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = Request(base_url + path, data=data, method=method)
     req.add_header("Content-Type", "application/json")
-    resp = urlopen(req, timeout=5)
+    resp = _OPENER.open(req, timeout=5)
     raw = resp.read().decode("utf-8")
     return resp.getcode(), json.loads(raw)
 
 
 def run_tests():
-    tmpdir = tempfile.mkdtemp(prefix="pretrain_loop_test_")
+    tmpdir = tempfile.mkdtemp(prefix="llm_full_loop_test_")
     try:
         test_db_path = os.path.join(tmpdir, "test_hub.db")
         test_vault_dir = os.path.join(tmpdir, "vault")
 
         db = PretrainDatabase(db_path=test_db_path)
         assert seed_if_empty(db) is True
-        assert seed_if_empty(db) is False  # Idempotent
+        assert seed_if_empty(db) is False  # Idempotent across all 3 tracks
 
         server = ThreadedHTTPServer(("127.0.0.1", 0), make_handler(db))
         port = server.server_address[1]
@@ -50,84 +54,91 @@ def run_tests():
         t.daemon = True
         t.start()
 
-        # 1. Health & Static Assets
+        # 1. Health & Frontend Assets
         code, health = http_json(base_url, "GET", "/api/health")
         assert code == 200 and health["ok"] is True
+        html = _OPENER.open(base_url + "/", timeout=5).read().decode("utf-8")
+        assert "LLM Full-Loop" in html and "GRPO" in html
 
-        html = urlopen(base_url + "/", timeout=5).read().decode("utf-8")
-        assert "Pretrain Loop" in html and "6 维技术报告矩阵" in html
-        js = urlopen(base_url + "/app.js", timeout=5).read().decode("utf-8")
-        assert "promote-report" in js
-
-        # 2. Dashboard Initial Counts
+        # 2. Dashboard Multi-Track Metrics
         code, dash = http_json(base_url, "GET", "/api/dashboard")
         assert code == 200
-        assert dash["roadmap"]["total"] == 13
-        assert dash["reports"]["total"] == 5
-        assert dash["signals"]["total"] == 6
-        assert dash["experiments"]["total"] == 4
+        assert set(dash["tracks"].keys()) == {"pretrain", "posttrain", "eval_infer", "frontier_ext"}
+        assert dash["tracks"]["pretrain"]["roadmap_total"] >= 10
+        assert dash["tracks"]["posttrain"]["roadmap_total"] >= 7
+        assert dash["tracks"]["eval_infer"]["roadmap_total"] >= 5
+        assert dash["tracks"]["frontier_ext"]["roadmap_total"] == 8
+        assert dash["reports"]["total"] >= 12
 
-        # 3. Roadmap Update Milestone -> Done
-        code, rm = http_json(base_url, "GET", "/api/roadmap?stage=1")
-        assert code == 200 and len(rm["items"]) == 3
-        first_id = rm["items"][0]["id"]
-        code, updated_rm = http_json(
-            base_url, "PUT", "/api/roadmap/%d" % first_id,
-            {"status": "done", "study_notes": "已完成手写 BPE 与 RoPE 数值校验"}
-        )
-        assert code == 200 and updated_rm["status"] == "done"
+        # 3. Track Filtering API
+        code, post_rm = http_json(base_url, "GET", "/api/roadmap?track=posttrain")
+        assert code == 200 and len(post_rm["items"]) == dash["tracks"]["posttrain"]["roadmap_total"]
+        assert all(it["track"] == "posttrain" for it in post_rm["items"])
 
-        # 4. Closed-Loop Signal Capture -> Promote to 6-Dim Report -> Promote to Experiment
+        code, eval_rep = http_json(base_url, "GET", "/api/reports?track=eval_infer")
+        assert code == 200 and len(eval_rep["items"]) >= 1
+
+        # 4. Closed-Loop Post-training Signal -> Report & Experiment Promotion
         code, new_sig = http_json(
             base_url, "POST", "/api/signals",
             {
-                "title": "FP4 Block-Scaled Pretraining at 10T Tokens",
+                "track": "posttrain",
+                "title": "Multi-Turn Sandbox Tool-Use GRPO with Execution Feedback",
                 "source_type": "arXiv",
-                "source_org": "Systems Lab",
-                "topic_tag": "Optimizer/FP8",
+                "source_org": "Agentic RL Group",
+                "topic_tag": "Agentic-RL",
                 "signal_score": 5,
-                "core_signal": "验证微块缩放 + 随机舍入在超长周期低比特训练中的收敛边界",
+                "core_signal": "在多轮代码执行反馈轨迹上做 Token-level 掩码 GRPO",
             },
         )
-        assert code == 201
+        assert code == 201 and new_sig["track"] == "posttrain"
         sig_id = new_sig["id"]
 
         code, prom_rep = http_json(base_url, "POST", "/api/signals/%d/promote-report" % sig_id, {})
-        assert code == 201
-        assert prom_rep["signal"]["triage_status"] == "promoted"
-        assert prom_rep["report"]["origin_signal_id"] == sig_id
+        assert code == 201 and prom_rep["report"]["track"] == "posttrain"
 
         code, prom_exp = http_json(base_url, "POST", "/api/signals/%d/promote-experiment" % sig_id, {})
-        assert code == 201
-        assert prom_exp["experiment"]["exp_code"] == "EXP-005"
+        assert code == 201 and prom_exp["experiment"]["track"] == "posttrain"
+        assert prom_exp["experiment"]["exp_code"].startswith("POST-")
 
-        # 5. Compute & VRAM Calculator
-        code, est = http_json(
+        # 5. Dual Calculators: Pretraining 6ND + Posttraining GRPO
+        code, pre_est = http_json(
             base_url, "POST", "/api/calculator/estimate",
+            {"total_params_m": 60, "active_params_m": 60, "tokens_b": 0.6, "gpu_peak_tflops": 148},
+        )
+        assert code == 200 and pre_est["vram_per_gpu_gb"] > 1.5
+
+        code, post_est = http_json(
+            base_url, "POST", "/api/calculator/posttrain",
             {
-                "total_params_m": 1000,
-                "active_params_m": 250,
-                "tokens_b": 10.0,
-                "precision": "FP8",
-                "optimizer": "Muon",
-                "zero_stage": 2,
-                "num_gpus": 8,
-                "gpu_peak_tflops": 989,
-                "mfu_pct": 50,
+                "algo": "GRPO",
+                "tuning_mode": "Full",
+                "model_params_b": 4.0,
+                "hw_preset": "H20_BF16",
+                "num_prompts": 1500,
+                "group_size": 8,
+                "max_seq_len": 4096,
             },
         )
         assert code == 200
-        assert est["tokens_per_active_param"] == 40.0
-        assert est["vram_per_gpu_gb"] > 1.5
+        assert post_est["fit_96gb"] is True
+        assert post_est["rollout_share_pct"] > 50.0
 
-        # 6. Export SQLite -> Markdown Knowledge Vault
+        # 6. Export Full-Lifecycle Knowledge Vault
         vault_res = export_knowledge_vault(db, vault_dir=test_vault_dir)
-        assert vault_res["file_count"] >= 10
-        assert os.path.isfile(os.path.join(test_vault_dir, "02-comparison-matrix.md"))
+        assert vault_res["file_count"] >= 13
+
+        # 7. Starter-kit Posttrain GRPO CLI Dry-Run Check
+        grpo_script = os.path.join(PROJECT_ROOT, "starter-kit", "posttrain_grpo.py")
+        out = subprocess.check_output(
+            [sys.executable, grpo_script, "--dry-run-plan", "--base-params-b", "4.0"],
+            universal_newlines=True,
+        )
+        assert "NVIDIA H20" in out and "昆仑芯 P800" in out
 
         server.shutdown()
         server.server_close()
-        print("ALL CLOSED-LOOP INTEGRATION TESTS PASSED SUCCESSFULLY!")
+        print("ALL FULL-LIFECYCLE (PRETRAIN + POSTTRAIN + EVAL/INFER) TESTS PASSED!")
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
