@@ -4,9 +4,9 @@
 
 ### 阶段 1：理论与极简代码打底
 
-- [-] **[Optimization]** 【单卡破冰 · 第1周】在单张 GPU 上用梯度累积 + BF16/FP16 跑通 30M 模型完整预训练 *(掌握度: 1/5)*
-  - 核心资料：Karpathy nanoGPT + FineWeb-Edu sample-10BT / TinyStories (https://github.com/karpathy/nanoGPT)
-  - 闭环产出标准：单卡显存控制在 6GB 内，30-60 分钟跑完 300M Tokens，记录第一条真实 Val Loss 曲线并手算实测 MFU
+- [-] **[Optimization]** 【单卡破冰 · 第1周】在单张 H20 / P800 上用 starter-kit 跑通 30M 模型完整预训练 *(掌握度: 1/5)*
+  - 核心资料：本仓库 starter-kit/prepare_data.py & pretrain.py (https://github.com/karpathy/nanoGPT)
+  - 闭环产出标准：单卡显存 ~2.1GB，H20 约 13 分钟 / P800 约 6 分钟跑完 300M Tokens，记录真实 Val Loss、实测 MFU 并验证断点续训
   - 学习笔记：单卡核心技巧：开启 torch.compile + FlashAttention + BF16 混合精度，用 Gradient Accumulation (如 micro_batch=8, accum_steps=8) 等效模拟多卡大 Global Batch。
 
 - [-] **[Architecture]** 手写 BPE Tokenizer 与现代 Transformer 核心组件（RoPE / RMSNorm / SwiGLU / GQA） *(掌握度: 1/5)*

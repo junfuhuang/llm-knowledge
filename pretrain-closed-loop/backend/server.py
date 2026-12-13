@@ -259,7 +259,7 @@ def make_handler(db):
                     return self._send_json(200, {"ok": True, "db_path": db.db_path})
 
                 if path == "/api/dashboard":
-                    return self._send_json(200, db.get_dashboard())
+                    return self._send_json(200, db.get_dashboard(track=qs.get("track", [None])[0]))
 
                 if path == "/api/roadmap":
                     items = db.list_roadmap(

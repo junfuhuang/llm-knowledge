@@ -123,7 +123,8 @@
 
   /* ---------------- Dashboard ---------------- */
   async function refreshDashboard() {
-    const d = await api("/api/dashboard");
+    const qs = state.globalTrack ? ("?track=" + encodeURIComponent(state.globalTrack)) : "";
+    const d = await api("/api/dashboard" + qs);
     state.dashboard = d;
 
     document.getElementById("badgeRoadmap").textContent = d.roadmap.progress_pct + "%";
@@ -131,35 +132,101 @@
     document.getElementById("badgeSignals").textContent = d.signals.inbox;
     document.getElementById("badgeLab").textContent = d.experiments.total;
 
-    // 4-Track Full-Map Panorama Cards
-    const trackDescs = {
-      pretrain: "【核心主干 · 必死磕】分词器 · 现代注意力/MoE · 万亿数据清洗 · Muon/FP8 · 5D并行 · Mid-training 退火",
-      posttrain: "【核心主干 · 必死磕】精调 SFT 冷启动 · On-Policy DPO · GRPO/DAPO 可验证强化学习 · Agentic RL & 在线蒸馏",
-      eval_infer: "【核心主干 · 必死磕】防泄漏去污染评测 (Pass@k/SWE-bench) · vLLM/SGLang Prefix Cache & 量化 · 判题沙箱与安全",
-      frontier_ext: "【全景选修 · 主干后按需深挖】横向：原生多模态音视频/GUI ｜ 向下：GPU/XPU 架构与 Triton 融合算子 ｜ 向上：记忆压缩与 Agentic RAG ｜ 落地：剪枝蒸馏与模型融合",
-    };
     const trkEl = document.getElementById("tracksOverviewGrid");
-    trkEl.innerHTML = ["pretrain", "posttrain", "eval_infer", "frontier_ext"].map(function (k) {
-      const t = (d.tracks && d.tracks[k]) || { label: k, roadmap_done: 0, roadmap_total: 0, progress_pct: 0, reports_count: 0, experiments_count: 0 };
-      const activeBorder = state.globalTrack === k ? "border-color:var(--primary);background:var(--bg-card-hover)" : "";
-      return (
-        '<div class="flow-step js-trk-card" data-track="' + k + '" style="' + activeBorder + '">' +
-        "<div style='display:flex;justify-content:space-between;align-items:center'>" +
-          trackBadge(k) +
-          "<span class='muted-text'>" + t.roadmap_done + "/" + t.roadmap_total + " 通关</span>" +
-        "</div>" +
-        '<div class="flow-step-metric" style="margin-top:8px">' + t.reports_count + " 篇精读 · " + t.experiments_count + " 组实验</div>" +
-        '<div class="flow-step-desc">' + esc(trackDescs[k]) + "</div>" +
-        "</div>"
-      );
-    }).join("");
+    const focusDeskEl = document.getElementById("focusedTrackDesk");
+    const titleEl = document.getElementById("panoramaTitle");
+    const tagEl = document.getElementById("panoramaTag");
 
-    trkEl.querySelectorAll(".js-trk-card").forEach(function (card) {
-      card.addEventListener("click", function () {
-        setGlobalTrack(card.dataset.track);
-        switchTab("roadmap");
+    if (!state.globalTrack) {
+      // Panorama Mode: Show all 4 tracks
+      trkEl.classList.remove("hidden");
+      focusDeskEl.classList.add("hidden");
+      titleEl.textContent = "大模型 100% 零盲区全景地图（点击下方任一赛道卡片，立即进入该赛道专属死磕作战台）";
+      tagEl.textContent = "全景四大赛道总览";
+      tagEl.className = "tag tag-green";
+
+      const trackDescs = {
+        pretrain: "【核心主干 · 必死磕】分词器 · 现代注意力/MoE · 万亿数据清洗 · Muon/FP8 · 5D并行 · Mid-training 退火",
+        posttrain: "【核心主干 · 必死磕】精调 SFT 冷启动 · On-Policy DPO · GRPO/DAPO 可验证强化学习 · Agentic RL & 在线蒸馏",
+        eval_infer: "【核心主干 · 必死磕】防泄漏去污染评测 (Pass@k/SWE-bench) · vLLM/SGLang Prefix Cache & 量化 · 判题沙箱与安全",
+        frontier_ext: "【全景选修 · 主干后按需深挖】横向：原生多模态音视频/GUI ｜ 向下：GPU/XPU 架构与 Triton 融合算子 ｜ 向上：记忆压缩与 Agentic RAG ｜ 落地：剪枝蒸馏与模型融合",
+      };
+      trkEl.innerHTML = ["pretrain", "posttrain", "eval_infer", "frontier_ext"].map(function (k) {
+        const t = (d.tracks && d.tracks[k]) || { label: k, roadmap_done: 0, roadmap_total: 0, progress_pct: 0, reports_count: 0, experiments_count: 0 };
+        return (
+          '<div class="flow-step js-trk-card" data-track="' + k + '">' +
+          "<div style='display:flex;justify-content:space-between;align-items:center'>" +
+            trackBadge(k) +
+            "<span class='muted-text'>" + t.roadmap_done + "/" + t.roadmap_total + " 通关 · 点击进入专注台 →</span>" +
+          "</div>" +
+          '<div class="flow-step-metric" style="margin-top:8px">' + t.reports_count + " 篇精读 · " + t.experiments_count + " 组实验</div>" +
+          '<div class="flow-step-desc">' + esc(trackDescs[k]) + "</div>" +
+          "</div>"
+        );
+      }).join("");
+
+      trkEl.querySelectorAll(".js-trk-card").forEach(function (card) {
+        card.addEventListener("click", function () {
+          setGlobalTrack(card.dataset.track);
+        });
       });
-    });
+    } else {
+      // Focused Single-Track Command Mode: Hide other 3 tracks and show immediate next actions!
+      trkEl.classList.add("hidden");
+      focusDeskEl.classList.remove("hidden");
+      const tm = TRACK_META[state.globalTrack] || TRACK_META.pretrain;
+      titleEl.textContent = "当前专注作战台：" + tm.label + "（已自动屏蔽其他支线干扰）";
+      tagEl.textContent = "专注死磕模式";
+      tagEl.className = "tag tag-blue";
+
+      const actionsHtml = (d.next_actions || []).map(function (a) {
+        const stTag = a.status === "in_progress"
+          ? '<span class="tag tag-blue">当前主攻</span>'
+          : '<span class="tag tag-amber">下一步待啃</span>';
+        return (
+          '<div style="padding:10px 12px;background:var(--bg-input);border:1px solid var(--border);border-radius:8px;margin-bottom:8px">' +
+            '<div style="display:flex;gap:8px;align-items:center;margin-bottom:4px">' +
+              stTag +
+              '<span class="tag tag-purple">' + esc(a.pillar) + "</span>" +
+              '<span class="muted-text">Stage ' + a.stage + " · " + esc(a.resource_name) + "</span>" +
+            "</div>" +
+            '<div style="font-weight:600;color:#fff;margin-bottom:3px">' + esc(a.title) + "</div>" +
+            '<div class="muted-text">产出标准：' + esc(a.deliverable) + "</div>" +
+          "</div>"
+        );
+      }).join("") || '<div class="muted-text">本赛道全部节点已通关！</div>';
+
+      const expsHtml = (d.next_experiments || []).map(function (e) {
+        return (
+          '<div style="padding:10px 12px;background:var(--bg-input);border:1px solid var(--border);border-radius:8px;margin-bottom:8px">' +
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">' +
+              '<span class="tag tag-purple">' + esc(e.exp_code) + "</span>" +
+              '<span class="muted-text">' + esc(e.hardware_spec) + " · ~" + (e.est_vram_gb || "-") + " GB</span>" +
+            "</div>" +
+            '<div style="font-weight:600;color:#fff">' + esc(e.title) + "</div>" +
+          "</div>"
+        );
+      }).join("");
+
+      focusDeskEl.innerHTML =
+        '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">' +
+          '<button class="btn btn-primary js-focus-goto" data-tab="roadmap">进入 01 · 本赛道完整打底清单 (' + d.roadmap.total + ' 项) →</button>' +
+          '<button class="btn btn-success js-focus-goto" data-tab="reports">进入 02 · 本赛道 6 维精读报告 (' + d.reports.total + ' 篇) →</button>' +
+          '<button class="btn btn-amber js-focus-goto" data-tab="lab">进入 04 · 本赛道单卡实验 & 推演 (' + d.experiments.total + ' 组) →</button>' +
+          '<button class="btn btn-ghost" id="btnBackToAllTracks">← 返回四赛道全景总图</button>' +
+        "</div>" +
+        '<div class="grid-2col">' +
+          '<div><h4 style="margin-bottom:8px;color:#9ec2ff">本赛道当前优先死磕任务（Top 4）</h4>' + actionsHtml + "</div>" +
+          '<div><h4 style="margin-bottom:8px;color:#9ef0d8">本赛道配套单卡实战实验</h4>' + expsHtml + "</div>" +
+        "</div>";
+
+      focusDeskEl.querySelectorAll(".js-focus-goto").forEach(function (b) {
+        b.addEventListener("click", function () { switchTab(b.dataset.tab); });
+      });
+      document.getElementById("btnBackToAllTracks").addEventListener("click", function () {
+        setGlobalTrack("");
+      });
+    }
 
     const flowSteps = [
       {

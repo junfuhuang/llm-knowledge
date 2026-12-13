@@ -108,19 +108,16 @@ class PretrainDatabase(object):
         )
 
     # ---------------- Dashboard & Closed-Loop Metrics ----------------
-    def get_dashboard(self):
+    def get_dashboard(self, track=None):
         conn = self.connect()
         try:
-            roadmap_rows = conn.execute(
-                "SELECT track, stage, stage_name, pillar, status, mastery_level FROM roadmap_items"
+            all_roadmap_rows = conn.execute(
+                "SELECT id, track, stage, stage_name, pillar, title, resource_name, deliverable, status, mastery_level FROM roadmap_items ORDER BY stage ASC, sort_order ASC, id ASC"
             ).fetchall()
-            total_tasks = len(roadmap_rows)
-            done_tasks = sum(1 for r in roadmap_rows if r["status"] == "done")
-            in_prog_tasks = sum(1 for r in roadmap_rows if r["status"] == "in_progress")
 
             tracks_summary = {}
             for trk, label in TRACK_LABELS.items():
-                t_rows = [r for r in roadmap_rows if r["track"] == trk]
+                t_rows = [r for r in all_roadmap_rows if r["track"] == trk]
                 t_done = sum(1 for r in t_rows if r["status"] == "done")
                 t_in_prog = sum(1 for r in t_rows if r["status"] == "in_progress")
                 rep_cnt = conn.execute(
@@ -140,23 +137,38 @@ class PretrainDatabase(object):
                     "experiments_count": exp_cnt,
                 }
 
+            roadmap_rows = [r for r in all_roadmap_rows if (not track or r["track"] == track)]
+            total_tasks = len(roadmap_rows)
+            done_tasks = sum(1 for r in roadmap_rows if r["status"] == "done")
+            in_prog_tasks = sum(1 for r in roadmap_rows if r["status"] == "in_progress")
+
+            # Next actionable items for focused track mode
+            next_actions = [r for r in roadmap_rows if r["status"] in ("in_progress", "todo")][:4]
+
             stages_summary = {}
+            default_stage_titles = {
+                1: "Stage 1 · 基础原理与冷启动打底 (Pretrain手写组件 / SFT指令微调 / 评测基准)",
+                2: "Stage 2 · 数据与对齐核心 (FineWeb&消融 / DPO偏好对齐 / 推理引擎KV优化)",
+                3: "Stage 3 · 规模化与强化学习核心 (5D分布式并行 / GRPO可验证RL / Agent沙箱)",
+                4: "Stage 4 · 前沿融合与闭环飞轮 (Mid-training / Agentic RL&在线蒸馏 / 安全红队)",
+            }
             for s in (1, 2, 3, 4):
                 s_rows = [r for r in roadmap_rows if r["stage"] == s]
                 s_done = sum(1 for r in s_rows if r["status"] == "done")
-                stage_titles = {
-                    1: "Stage 1 · 基础原理与冷启动打底 (Pretrain手写组件 / SFT指令微调 / 评测基准)",
-                    2: "Stage 2 · 数据与对齐核心 (FineWeb&消融 / DPO偏好对齐 / 推理引擎KV优化)",
-                    3: "Stage 3 · 规模化与强化学习核心 (5D分布式并行 / GRPO可验证RL / Agent沙箱)",
-                    4: "Stage 4 · 前沿融合与闭环飞轮 (Mid-training / Agentic RL&在线蒸馏 / 安全红队)",
-                }
+                s_title = (
+                    (s_rows[0]["stage_name"] if s_rows else self._default_stage_name(track, s))
+                    if track else default_stage_titles[s]
+                )
                 stages_summary[str(s)] = {
                     "stage": s,
-                    "stage_name": stage_titles[s],
+                    "stage_name": s_title,
                     "total": len(s_rows),
                     "done": s_done,
                     "progress_pct": round((s_done * 100.0 / len(s_rows)), 1) if s_rows else 0.0,
                 }
+
+            where_trk = "WHERE track = ?" if track else ""
+            trk_params = (track,) if track else ()
 
             pillar_rows = conn.execute(
                 """
@@ -164,9 +176,11 @@ class PretrainDatabase(object):
                        SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) AS done,
                        AVG(mastery_level) AS avg_mastery
                 FROM roadmap_items
+                %s
                 GROUP BY pillar
                 ORDER BY total DESC, pillar ASC
-                """
+                """ % where_trk,
+                trk_params,
             ).fetchall()
             pillar_stats = [
                 {
@@ -185,8 +199,9 @@ class PretrainDatabase(object):
                     SUM(CASE WHEN triage_status = 'inbox' THEN 1 ELSE 0 END) AS inbox,
                     SUM(CASE WHEN triage_status = 'reading' THEN 1 ELSE 0 END) AS reading,
                     SUM(CASE WHEN triage_status = 'promoted' THEN 1 ELSE 0 END) AS promoted
-                FROM signal_inbox
-                """
+                FROM signal_inbox %s
+                """ % where_trk,
+                trk_params,
             ).fetchone()
 
             rep_counts = conn.execute(
@@ -195,8 +210,9 @@ class PretrainDatabase(object):
                     COUNT(*) AS total,
                     SUM(CASE WHEN reading_status = 'completed' THEN 1 ELSE 0 END) AS completed,
                     SUM(CASE WHEN reading_status != 'completed' THEN 1 ELSE 0 END) AS drafts
-                FROM tech_reports
-                """
+                FROM tech_reports %s
+                """ % where_trk,
+                trk_params,
             ).fetchone()
 
             exp_counts = conn.execute(
@@ -207,16 +223,33 @@ class PretrainDatabase(object):
                     SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END) AS running,
                     SUM(CASE WHEN status = 'pitfall_logged' THEN 1 ELSE 0 END) AS pitfalls,
                     SUM(CASE WHEN status = 'planned' THEN 1 ELSE 0 END) AS planned
-                FROM experiments
-                """
+                FROM experiments %s
+                """ % where_trk,
+                trk_params,
             ).fetchone()
+
+            next_exps = conn.execute(
+                """
+                SELECT id, track, exp_code, title, hardware_spec, est_vram_gb, status
+                FROM experiments %s
+                ORDER BY
+                    CASE WHEN exp_code LIKE 'SGPU-%%' OR exp_code LIKE 'POST-%%' OR exp_code LIKE 'EVAL-%%' OR exp_code LIKE 'EXT-%%' THEN 0 ELSE 1 END ASC,
+                    CASE status WHEN 'running' THEN 0 WHEN 'planned' THEN 1 ELSE 2 END ASC,
+                    stage ASC, id ASC
+                LIMIT 3
+                """ % where_trk,
+                trk_params,
+            ).fetchall()
 
             recent_events = conn.execute(
                 "SELECT * FROM loop_events ORDER BY id DESC LIMIT 14"
             ).fetchall()
 
             return {
+                "active_track": track or "",
                 "tracks": tracks_summary,
+                "next_actions": next_actions,
+                "next_experiments": next_exps,
                 "roadmap": {
                     "total": total_tasks,
                     "done": done_tasks,

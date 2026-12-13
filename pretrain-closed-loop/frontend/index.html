@@ -77,12 +77,14 @@
       <!-- Tab 0: Dashboard -->
       <section class="tab-panel active" id="panel-dashboard">
         <!-- 3-Track Full-Lifecycle Panorama -->
-        <div class="card">
-          <div class="card-header">
-            <h3>大模型 100% 零盲区全景地图（建议策略：前 1–2 个月集中死磕 ①②③ 核心主干，主干打通后再按方向解锁 ④）</h3>
-            <span class="tag tag-green">全景四大赛道已铺齐</span>
+        <!-- 4-Track Full-Lifecycle Panorama OR Focused Single-Track Command Desk -->
+        <div class="card" id="panoramaOrFocusCard">
+          <div class="card-header" id="panoramaCardHeader">
+            <h3 id="panoramaTitle">大模型 100% 零盲区全景地图（建议策略：前 1–2 个月集中死磕 ①②③ 核心主干，主干打通后再按方向解锁 ④）</h3>
+            <span class="tag tag-green" id="panoramaTag">全景四大赛道已铺齐</span>
           </div>
           <div class="grid-2col" id="tracksOverviewGrid"></div>
+          <div class="hidden" id="focusedTrackDesk"></div>
         </div>
 
         <!-- Closed-Loop Interactive Flow Banner -->
