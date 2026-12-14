@@ -3,5 +3,6 @@ __pycache__/
 data/*.db
 data/*.db-wal
 data/*.db-shm
+data/*.log
 starter-kit/data_demo/
 starter-kit/runs/
