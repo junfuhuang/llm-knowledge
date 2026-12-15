@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-In-App Chinese Study Guide & Live Source Code Reader Engine.
-Provides rich, structured Chinese lessons, key formulas, runnable commands,
-self-check Q&A, external textbook links, and highlighted local source code slices
-for every roadmap milestone and experiment in the workbench.
+Full-Coverage In-App Chinese Study Guide & Live Source Code Reader Engine.
+Covers every single stage and pillar across all 4 tracks with deep derivations,
+formulas, engineering trade-offs, runnable commands, self-check Q&A, and live code slices.
 """
 
 import os
@@ -16,6 +15,7 @@ ALLOWED_SOURCE_FILES = {
     "pretrain.py": os.path.join(STARTER_DIR, "pretrain.py"),
     "posttrain_grpo.py": os.path.join(STARTER_DIR, "posttrain_grpo.py"),
     "evaluate.py": os.path.join(STARTER_DIR, "evaluate.py"),
+    "bench_serving.py": os.path.join(STARTER_DIR, "bench_serving.py"),
     "starter-README.md": os.path.join(STARTER_DIR, "README.md"),
 }
 
@@ -41,344 +41,583 @@ def read_source_slice(file_key, start_line=1, end_line=9999):
 
 
 def build_roadmap_tutorial(item):
-    """Match a roadmap item to a tailored, deep Chinese lesson + live local code walkthrough."""
     title = item.get("title", "")
     track = item.get("track", "pretrain")
     pillar = item.get("pillar", "")
     ext_links = []
     if item.get("resource_url"):
-        ext_links.append({"label": item.get("resource_name", "原版公开教材"), "url": item["resource_url"]})
+        ext_links.append({"label": item.get("resource_name", "原版公开教材") + " ↗", "url": item["resource_url"]})
 
-    # 1. 单卡破冰 30M 完整预训练
+    # ---------------- TRACK 1: PRETRAIN ----------------
     if "单卡破冰" in title or "30M" in title:
-        ext_links.extend([
-            {"label": "Karpathy nanoGPT 极简源码 ↗", "url": "https://github.com/karpathy/nanoGPT"},
-            {"label": "Stanford CS336 课程主页 ↗", "url": "https://stanford-cs336.github.io/"},
-        ])
+        ext_links.append({"label": "Stanford CS336 课程主页 ↗", "url": "https://stanford-cs336.github.io/"})
         return {
-            "lesson_title": "第 1 课：从零打通单卡 30M 预训练全链路（数据分片 → 梯度累积 → MFU → 断点续训）",
-            "overview": (
-                "这是你死磕核心的第一战！目标不是调包跑分，而是把『一段原始文本怎么变成二进制分片、怎么切出 (x, y) 错位预测对、"
-                "单卡如何用梯度累积等效大 Batch、怎么算真实算力利用率 MFU、以及临时借卡如何做到被杀零丢失续训』全链路亲手跑通。"
-            ),
+            "lesson_title": "预训练第 1 课：从零打通单卡 30M 预训练全链路（二进制分片 → 梯度累积 → MFU → 原子断点续训）",
+            "overview": "死磕核心第一战：亲手把『原始文本压成 uint16 二进制流 → mmap 切出 (x, y) 错位预测对 → 梯度累积等效大 Batch → 手算实测 MFU → 借卡防回收零丢失续训』完整跑通。",
             "sections": [
                 {
-                    "heading": "一、Next-Token Prediction 的数据本质：错位一位的 (x, y) 二进制流",
+                    "heading": "一、自回归预训练的数据真相：错位一位的 uint16 连续字节流",
                     "body": (
-                        "1. 预训练不需要人工标注标签！先用分词器把整批文档压成一维 `uint16` 整数流写入 `train.bin`（每 Token 仅占 2 字节，3 亿 Token 仅 ~600MB）。\n"
-                        "2. 训练时用 `mmap` 零拷贝映射磁盘文件：每次取长度为 `T + 1` 的连续切片 `chunk`，前 `T` 个词 `x = chunk[:-1]` 作为输入，"
-                        "后 `T` 个词 `y = chunk[1:]` 就是每个位置要预测的『下一个词』真值！\n"
-                        "3. 初始随机权重下，模型对词表 V（如 50304）每个词瞎猜概率为 1/V，因此第 0 步的理论初始 Loss 必然约等于 `-ln(1/50304) ≈ 10.82`——这是检验你代码有没有写错的第一把尺子！"
+                        "• 把所有文档用分词器编码并拼接成一维无结构的 `uint16` 数组写入 `train.bin`（每 Token 仅 2 字节，3 亿 Token 约 600MB）。\n"
+                        "• 每次取长度为 `T + 1` 的窗口：`x = chunk[:-1]` 为输入，`y = chunk[1:]` 即每个位置要预测的下一个词。\n"
+                        "• 初始健全性校验：随机初始化时每个词预测概率约 `1/V`，第 0 步初始交叉熵 Loss 必须约等于 `ln(V)`（50304 词表为 `10.82`，384 演示词表为 `5.95`）！"
                     ),
                 },
                 {
-                    "heading": "二、单卡炼丹两大工程支柱：BF16 混合精度 + 梯度累积 (Gradient Accumulation)",
+                    "heading": "二、单卡炼丹两大工程支柱：BF16 混合精度 + 梯度累积",
                     "body": (
-                        "1. 工业界预训练需要较大的 Global Batch（如每步吃 6.5 万~50 万 Tokens）梯度才稳。只有 1 张卡时怎么办？\n"
-                        "2. 用 `for micro_idx in range(grad_accum):` 循环跑多次前向+反向，每次把 `loss / grad_accum` 再 `.backward()` 把梯度累加在参数 `.grad` 上，"
-                        "攒够步数最后调一次 `optimizer.step()`。数学上与多卡同步大 Batch **100% 等价**！\n"
-                        "3. 在 H20 / 昆仑芯 P800 上拥有 96GB 大显存，记得优先把 `micro_batch` 开大（如 32 或 64）、减小 `grad_accum`，吃满矩阵乘算力。"
+                        "• 大模型训练需要单步吃够数万~数十万 Tokens 梯度才稳定。单张卡通过 `for micro_idx in range(grad_accum): (loss / grad_accum).backward()` 把梯度累加在 `.grad` 缓冲上，攒够再调一次 `optimizer.step()`，数学上与多卡大 Batch 完全等价！\n"
+                        "• H20 / P800 拥有 96GB 超大显存：拿到卡优先把 `micro_batch` 翻倍开大、减小 `grad_accum`，减少 Kernel 启动开销以拉高 MFU。"
                     ),
                 },
                 {
-                    "heading": "三、短期借卡生命线：原子 Checkpoint + 精确数据游标 `data_cursor`",
+                    "heading": "三、按需借卡防丢进度：原子替换 `os.replace` + 精确数据游标 `data_cursor`",
                     "body": (
-                        "向公司按需借卡随时可能到期回收。看右侧 `pretrain.py` 第 565 行：\n"
-                        "• 先写临时文件 `.pt.tmp` 再调用 `os.replace` 原子替换（哪怕写到一半断电也不会损坏旧存档）；\n"
-                        "• 存档里同时保存了 `model`、`optimizer`、`step` 和 **`train_loader.cursor`**（读到了 `.bin` 文件第几个字节），下次借卡加 `--resume auto` 就能严丝合缝接着训！"
+                        "看右侧 `pretrain.py` L565：先写 `.pt.tmp` 再 `os.replace` 覆盖 `ckpt_latest.pt`，并拦截集群回收 `SIGTERM` 信号。存档同时记录精确的 `train_loader.cursor`，下次借卡加 `--resume auto` 秒级无缝续训。"
                     ),
                 },
             ],
             "commands": (
                 "cd /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit\n"
-                "# 1. 无卡期：现在就在 CPU 终端生成演示二进制分片并核算 H20/P800 借卡时长\n"
                 "python3 prepare_data.py --mode demo --out-dir ./data_demo --vocab-size 384\n"
-                "python3 pretrain.py --dry-run-plan --preset sgpu-30m\n\n"
-                "# 2. 借到 H20 或 P800 容器后：先 5 秒自检，再正式跑 SGPU-01 (H20 约 13 分钟跑完！)\n"
-                "python3 pretrain.py --self-check --data-dir ./data_demo --out-dir ./runs/check\n"
+                "python3 pretrain.py --dry-run-plan --preset sgpu-30m\n"
+                "# 借到 H20/P800 后直接开跑：\n"
                 "python3 pretrain.py --preset sgpu-30m --micro-batch 32 --grad-accum 2 --data-dir /cfs/bins/sgpu01 --out-dir /cfs/runs/sgpu01 --resume auto --exp-code SGPU-01 --compile"
             ),
             "self_checks": [
-                "自检 1：如果词表大小是 384（demo 模式），训练第 1 步打印出的合理初始 Loss 应该接近多少？（答：ln(384) ≈ 5.95）",
-                "自检 2：为什么梯度累积循环里必须写 `loss = loss / grad_accum` 再 `backward()`？（答：因为 cross_entropy 默认对 micro_batch 求均值，累加 K 次如果不除以 K，总梯度就会放大 K 倍，等价于学习率偷偷放大了 K 倍！）",
-                "自检 3：实测每秒吞吐 380,000 tok/s，模型参数 28.8M，在 H20 (148 TFLOPS) 上实测 MFU 是多少？（答：6 × 28.8e6 × 3.8e5 / 148e12 ≈ 44.4%）",
+                "自检 1：梯度累积里若忘了写 `loss / grad_accum`，等价于把哪个超参偷偷放大了 `grad_accum` 倍？（答：有效学习率 / 梯度步长，极易直接训炸）",
+                "自检 2：实测吞吐 380,000 tok/s、参数 28.8M，在 H20 (148 TF) 上 MFU 是多少？（答：6 × 28.8e6 × 3.8e5 / 148e12 ≈ 44.4%）",
             ],
             "code_tabs": [
                 {"label": "pretrain.py · 数据游标加载器 (L139-186)", "file": "pretrain.py", "start": 139, "end": 186},
-                {"label": "pretrain.py · 原子存档与主训练循环 (L563-685)", "file": "pretrain.py", "start": 563, "end": 685},
-                {"label": "starter-kit 操作手册", "file": "starter-README.md", "start": 1, "end": 120},
+                {"label": "pretrain.py · 原子存档与训练主循环 (L563-695)", "file": "pretrain.py", "start": 563, "end": 695},
             ],
             "external_links": ext_links,
         }
 
-    # 2. 手写 BPE 与现代 Transformer 组件 (RoPE / RMSNorm / SwiGLU / GQA)
-    if "BPE" in title or "RoPE" in title:
-        ext_links.extend([
-            {"label": "Stanford CS336 Assignment 1 PDF (强烈推荐) ↗", "url": "https://stanford-cs336.github.io/"},
-            {"label": "Karpathy minbpe 参考仓库 ↗", "url": "https://github.com/karpathy/minbpe"},
-        ])
+    if "BPE" in title or ("RoPE" in title and "M-RoPE" not in title):
         return {
-            "lesson_title": "第 2 课：手写 Byte-BPE 分词器与现代 Transformer 四大标配积木（RMSNorm · RoPE · GQA · SwiGLU）",
-            "overview": (
-                "从 2019 年的 GPT-2 到如今的 Llama 4 / Qwen3 / DeepSeek-V4，Transformer 骨干发生了四处决定性的『现代化改造』。"
-                "右边直接附上了本仓库零封装的实现源码，逐行对照就能彻底吃透！"
-            ),
+            "lesson_title": "预训练第 2 课：手写 Byte-BPE 分词器与现代 Transformer 四大标配积木（RMSNorm · RoPE · GQA · SwiGLU）",
+            "overview": "逐行对照本仓库源码，彻底搞懂现代大模型相比原版 Vaswani Transformer / GPT-2 做的四项决定性架构升级。",
             "sections": [
                 {
                     "heading": "一、Byte-Level BPE 分词器（右侧 `prepare_data.py` L34-103）",
+                    "body": "先将任意 UTF-8 文本映射为 `0..255` 基础字节序列（彻底消灭未登录词 `<UNK>`），再迭代统计最高频相邻对 `(a, b)` 合并为新 Token ID `256, 257...`。词表越大压缩率（bytes/token）越高，但 Embedding 与 LM Head 显存也线性增长。",
+                },
+                {
+                    "heading": "二、Pre-RMSNorm 与 SwiGLU 门控前馈网络（右侧 `pretrain.py` L250, L333）",
                     "body": (
-                        "• 为什么不直接按字符训？序列太长，注意力算力 $O(T^2)$ 爆炸；为什么不按空格切词？中英文/代码无法统一且会出现未登录词 `<UNK>`。\n"
-                        "• Byte-BPE 做法：先把任何 UTF-8 字符串转成 `0~255` 字节数组（永不出现 `<UNK>`！），然后循环统计相邻字节对 `(a, b)` 出现频次，"
-                        "把最高频的一对合并成新词号 `256, 257, ...` 直到达到目标词表大小（如 5万~15万）。"
+                        "• **Pre-RMSNorm**：放在残差分支入口保证主干恒等梯度流；省去减均值与偏置，仅除均方根（平方均值必须在 `.float()` FP32 下计算防溢出）。\n"
+                        "• **SwiGLU**：`down(SiLU(gate(x)) * up(x))` 三矩阵门控结构；为保持与传统 `4d` 双矩阵相同参数量，隐藏维取 `8/3 * d` 并向上对齐到 64 的倍数。"
                     ),
                 },
                 {
-                    "heading": "二、现代架构改造 1 & 2：Pre-RMSNorm 与 SwiGLU 门控前馈网（右侧 `pretrain.py` L250, L333）",
+                    "heading": "三、RoPE 旋转位置编码与 GQA 分组查询注意力（右侧 L260-331）",
                     "body": (
-                        "• **Pre-RMSNorm**：把归一化从残差加法之后移到子层输入端（Pre-Norm，保证残差主干梯度直通到底层），并去掉传统 LayerNorm 里的减均值（Mean-centering）和偏置项，只除均方根 $\\text{RMS}(x) = \\sqrt{\\frac{1}{d}\\sum x_i^2 + \\epsilon}$（注意平方求和必须转 `.float()` FP32 防溢出！），省算力且同样稳定。\n"
-                        "• **SwiGLU**：用三个无偏置矩阵 `down(SiLU(gate(x)) * up(x))` 替代老式两层 `GELU`。为了保持总参数量与老式 `4d` MLP 相当，中间隐藏维通常取 $\\frac{8}{3}d$ 并向上对齐到 64 的倍数（迎合 Tensor Core 对齐要求）。"
-                    ),
-                },
-                {
-                    "heading": "三、现代架构改造 3 & 4：RoPE 旋转位置编码与 GQA 分组查询注意力（右侧 `pretrain.py` L260-331）",
-                    "body": (
-                        "• **RoPE**：废除绝对位置向量相加，改为把每个 Head 的向量两两分组看作二维复平面向量，按位置 $m$ 旋转角度 $m\\theta_i$。妙处在于内积 $\\langle R_m q, R_n k \\rangle$ 只依赖相对距离 $(m - n)$，天然具备相对位置感知与长文本扩窗潜力！\n"
-                        "• **GQA**：例如 8 个 Query 头共享 2 个或 4 个 KV 头（`repeat_interleave`）。训练效果几乎不掉，但推理和强化学习采样时的 **KV Cache 显存直接砍半或砍到 1/4**！"
+                        "• **RoPE**：把 Q、K 每两个相邻维度视为复平面向量旋转角度 $m\\theta_i$，使得点积仅依赖相对距离 $(m-n)$。\n"
+                        "• **GQA**：多个 Query 头共享一组 K/V 头（如 8Q 共享 2KV），效果几乎无损，却把长上下文与强化学习采样时的 KV Cache 显存直接砍到 1/4！"
                     ),
                 },
             ],
-            "commands": (
-                "# 在当前终端直接运行手写 Byte-BPE 并观察压缩率与词表合并效果：\n"
-                "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/prepare_data.py --mode demo --vocab-size 512"
-            ),
+            "commands": "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/prepare_data.py --mode demo --vocab-size 512",
             "self_checks": [
-                "自检 1：看 `pretrain.py` L256，`RMSNorm.forward` 为什么要先 `x.float()` 算完再 `.type_as(x)` 转回 BF16？（答：BF16 尾数仅 7 位，通道平方均值在激活值较大时极易精度损失或上溢）",
-                "自检 2：当 `n_embd = 512` 时，SwiGLU 的中间维度按 8/3 * 512 对齐 64 倍数是多少？（答：1365 -> 对齐为 1408，单层 MLP 参数 = 3 × 512 × 1408）",
-                "自检 3：RoPE 是作用在 Q、K、V 哪几个张量上的？（答：只作用在 Q 和 K 上！V 不做旋转）",
+                "自检 1：RoPE 需要作用在 Value (V) 向量上吗？（答：不需要，只旋转 Q 和 K）",
+                "自检 2：为什么 SwiGLU 隐藏维要向上取整到 64 或 128 的倍数？（答：满足 GPU/XPU Tensor Core 矩阵分块对齐，否则会退化到慢速非对齐 Kernel，MFU 暴跌）",
             ],
             "code_tabs": [
                 {"label": "prepare_data.py · 手写 Byte-BPE (L34-103)", "file": "prepare_data.py", "start": 34, "end": 103},
-                {"label": "pretrain.py · RMSNorm + RoPE + GQA + SwiGLU (L250-364)", "file": "pretrain.py", "start": 250, "end": 364},
+                {"label": "pretrain.py · 四大现代架构组件 (L250-364)", "file": "pretrain.py", "start": 250, "end": 364},
             ],
             "external_links": ext_links,
         }
 
-    # 3. 6ND FLOPs & 显存账本 & MFU
     if "6ND" in title or "显存账本" in title:
         return {
-            "lesson_title": "第 3 课：一张表算清大模型显存账本、训练算力 6ND 与 MFU",
-            "overview": "面试与实战必考基本功：不用跑代码，拿到参数量 N 和序列长度，30 秒内手算出会不会 OOM、需要借几小时卡。",
+            "lesson_title": "预训练第 3 课：精确推导显存账本（16Φ + 激活值）、训练算力 6ND 与 MFU",
+            "overview": "不跑代码就能在 30 秒内手算出任意参数规模的显存水位、训练耗时与最优芯片选型。",
             "sections": [
                 {
-                    "heading": "一、为什么预训练总计算量约等于 6·N·D？",
-                    "body": (
-                        "• 对于形状为 `[M, K] × [K, N]` 的矩阵乘法，每个输出元素做 K 次乘加（1 次乘 + 1 次加 = 2 FLOPs），前向计算量为 `2·参数量·Token数 = 2ND`。\n"
-                        "• 反向传播需要对激活求导（`2ND`）+ 对权重求导（`2ND`），合计 `4ND`。\n"
-                        "• 前向 + 反向总计 = **`6 · N_active · D`**！（若是开启全部重计算的 Activation Checkpointing，前向重算一次则约为 `8ND`；若是 MoE 模型，N 取每 Token 实际激活参数量 `N_active`）。"
-                    ),
+                    "heading": "一、6ND 算力公式从哪来？",
+                    "body": "每个线性层参数在前向传播做 1 次乘加（`2 FLOPs`），反向传播对输入激活求导（`2 FLOPs`）+ 对权重求导（`2 FLOPs`），合计每参数每 Token 消耗 **`6 FLOPs`**（若开启全层激活重计算则再加一次前向变为 `8ND`；MoE 模型中 N 取激活参数量 `N_active`）。",
                 },
                 {
-                    "heading": "二、BF16 + AdamW 混合精度静态显存：为什么是 16 Bytes / 参数？",
-                    "body": (
-                        "假设模型有 $\\Phi$ 个参数（例如 1B = $10^9$ 参数）：\n"
-                        "1. BF16 前向/反向权重：$2\\Phi$ Bytes\n"
-                        "2. BF16 梯度：$2\\Phi$ Bytes\n"
-                        "3. AdamW 优化器状态：为了防止 BF16 下 `w = w - lr * update` 小更新被舍入吃掉（Stagnation），必须存一份 **FP32 主权重（$4\\Phi$）+ FP32 一阶动量 $m$（$4\\Phi$）+ FP32 二阶动量 $v$（$4\\Phi$）= $12\\Phi$ Bytes**！\n"
-                        "合计静态显存 = **$16\\Phi$ Bytes**（即 1B 模型光静态状态就要占 ~16 GB，不含激活值！）。"
-                    ),
+                    "heading": "二、混合精度静态显存 16 Bytes/Param 拆解",
+                    "body": "BF16 权重 (`2B`) + BF16 梯度 (`2B`) + AdamW 内部 FP32 主权重副本 (`4B`) + FP32 一阶动量 `m` (`4B`) + FP32 二阶动量 `v` (`4B`) = **`16 Bytes / 参数`**。若改用 Muon 优化器（仅需单动量缓冲），优化器状态可从 `12B` 降至约 `8B`。",
                 },
             ],
-            "commands": (
-                "# 用脚本直接对比 30M / 60M / 85M / 124M 的 6ND 算力与显存拆分：\n"
-                "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/pretrain.py --dry-run-plan --preset sgpu-124m"
-            ),
+            "commands": "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/pretrain.py --dry-run-plan --preset sgpu-124m",
             "self_checks": [
-                "自检 1：如果换用多卡 ZeRO-2（切分优化器状态 + 梯度），单卡静态显存公式变成什么？（答：2Φ + (2Φ + 12Φ) / 卡数）",
-                "自检 2：MoE 模型（总参 16B，激活 2B）：算训练耗时看哪个参数量？算静态权重显存看哪个参数量？（答：算 FLOPs 耗时看激活参数 2B；算显存看总参数 16B！）",
+                "自检：总参 16B、激活 2B 的 MoE 模型，单卡静态状态显存按 16B 还是 2B 算？（答：按总参数 16B 算，约 256GB，必须上多卡 EP/ZeRO 分片；但训练 FLOPs 按激活 2B 算！）",
             ],
             "code_tabs": [
-                {"label": "pretrain.py · 借卡账本与 6ND 推导代码 (L58-132)", "file": "pretrain.py", "start": 58, "end": 132},
+                {"label": "pretrain.py · 6ND 与显存账本计算源码 (L58-132)", "file": "pretrain.py", "start": 58, "end": 132},
             ],
             "external_links": ext_links,
         }
 
-    # 4. Loss Spike / QK-Norm / Smol Playbook / Muon
-    if "Loss Spike" in title or "Muon" in title or "Smol" in title:
+    if "torchtitan" in title or "代码骨架" in title:
         return {
-            "lesson_title": "进阶实战课：Loss Spike 诊断修复（QK-Norm）与新一代 Muon 优化器",
-            "overview": "论文里只画平滑下降曲线，真实预训练最常遇到的是训到一半突然梯度爆炸 Loss 冲上天。本节结合 `pretrain.py` 源码直击工业界标准解法。",
+            "lesson_title": "预训练第 4 课：工业级预训练代码骨架拆解（torchtitan / OLMo 工程规范）",
+            "overview": "从几百行教学脚本迈向万卡工业级框架（PyTorch torchtitan / AI2 OLMo），核心多出了哪四层基础设施？",
             "sections": [
                 {
-                    "heading": "一、为什么中后期会突然爆发 Loss Spike？怎么用 QK-Norm 根治？",
+                    "heading": "一、确定性流式数据加载（Stateful Streaming DataLoader）",
+                    "body": "万亿 Token 数据绝不能一次性读入内存，也不能简单靠随机 `shuffle`（否则中断恢复时要么漏数据要么重复吃同一批高权重样本导致过拟合 Spike）。工业框架使用确定性分片队列 + 精确字节/样本偏移游标（与我们 `pretrain.py` 中的 `DeterministicBinShardLoader` 同理）。",
+                },
+                {
+                    "heading": "二、异步分布式 Checkpoint（Async DCP）与看门狗监控",
+                    "body": "百亿模型权重+优化器动辄数百 GB，同步写盘会让所有 GPU 空等几分钟。`torchtitan` 先把张量异步 D2H 拷到主机内存，后台线程慢慢落盘，GPU 立刻继续算下一步；同时配备 NCCL Flight Recorder 捕获死锁卡死节点。",
+                },
+            ],
+            "commands": "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/pretrain.py --self-check",
+            "self_checks": [
+                "自检：为什么断点续训除了恢复模型和优化器权重，还必须恢复随机数种子状态（RNG State）和学习率步数 `step`？（答：否则 Dropout/采样序列突变且 Warmup 重置会把刚训稳的权重冲坏）",
+            ],
+            "code_tabs": [
+                {"label": "pretrain.py · 状态保存与 SIGTERM 信号容错 (L550-615)", "file": "pretrain.py", "start": 550, "end": 615},
+            ],
+            "external_links": ext_links,
+        }
+
+    if "FineWeb" in title or "网页语料清洗" in title or "多模态辅助数据清洗" in title:
+        return {
+            "lesson_title": "数据工程精讲：万亿级语料清洗管线（FineWeb 去重过滤）与多模态合成反哺（Qwen3 路线）",
+            "overview": "架构决定下限，数据决定上限！拆解现代 15T–36T Token 预训练语料是如何从脏乱的 CommonCrawl 网页炼成高密度知识金矿的。",
+            "sections": [
+                {
+                    "heading": "一、FineWeb 万亿网页清洗四步流水线",
                     "body": (
-                        "• 在高学习率或低精度训练中，部分注意力头的 Q、K 权重范数不断增长，导致点积 `Q @ K^T / sqrt(d)` 出现高达 100+ 的极端大值，Softmax 进入饱和区梯度瞬间畸变。\n"
-                        "• 解法（看右侧 `pretrain.py` L291-319）：在旋转位置编码前对每个头的 Q 和 K 分别加一层极轻量的 `RMSNorm(head_dim)`（即 `--qk-norm`），强制把点积上界锁在可控范围内，同时监控每步 `max_attn_logit`。"
+                        "1. **URL 黑名单与语言识别（fastText）**：剔除成人/垃圾农场站点；\n"
+                        "2. **文本提取（trafilatura）**：剥离 HTML 导航栏与广告样板（比老旧 WET 文本干净得多）；\n"
+                        "3. **启发式质量过滤**：按标点比例、重复行比例、平均词长剔除机器生成乱码与 SEO 堆砌页；\n"
+                        "4. **MinHash LSH 模糊去重**：FineWeb 最重要发现——**不能跨所有历史快照做全局死磕去重**（过度全局去重反而让留下的边缘怪异文本占比升高、下游掉点！），按单个 CommonCrawl 快照独立做 MinHash 去重效果最佳。"
                     ),
                 },
                 {
-                    "heading": "二、为什么 Muon 优化器比 AdamW 收敛更快？（右侧 `pretrain.py` L412-484）",
+                    "heading": "二、模型质量分类器（FineWeb-Edu）与多模态文档解析（Qwen3 36T 核心）",
                     "body": (
-                        "• AdamW 对矩阵每个元素独立做标量缩放，容易被少数高奇异值方向主导更新。\n"
-                        "• **Muon** 对 2D 权重矩阵的动量做 **5 步 Newton-Schulz 矩阵正交化**（纯矩阵乘 $X \\leftarrow aX + bXX^TX + c(XX^T)^2X$，无需昂贵 SVD 分解），把各个奇异值方向的更新步长拉平，在相同 Token 数下通常能比 AdamW 更快压低 Loss！注意：Embedding、LM Head 和 1D Norm 参数仍必须走 AdamW。"
+                        "• 用大模型给几十万条样本打『教育推理价值分 (0-5分)』，再训一个极轻量的线性/小模型分类器横扫百亿网页，筛出高推理浓度子集，MMLU/GSM8K 提分立竿见影！\n"
+                        "• 当纯网页见顶后，Qwen3 用视觉语言模型（VLM）大规模解析学术 PDF、教材扫描件里的复杂数学公式与表格，并用强模型改写合成教科书/代码注释，突破了 30T+ Token 的高质量瓶颈。"
                     ),
                 },
             ],
-            "commands": (
-                "# SGPU-02 对照实验：高学习率 lr=3e-3 下对比开/关 --qk-norm\n"
-                "python3 pretrain.py --preset sgpu-60m --lr 3e-3 --out-dir ./runs/no_qknorm\n"
-                "python3 pretrain.py --preset sgpu-60m --lr 3e-3 --qk-norm --out-dir ./runs/with_qknorm\n\n"
-                "# SGPU-03 对照实验：切换内置纯 PyTorch Muon 优化器\n"
-                "python3 pretrain.py --preset sgpu-85m --qk-norm --optimizer muon --lr-schedule wsd"
-            ),
+            "commands": "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/evaluate.py --mode demo-verify",
             "self_checks": [
-                "自检：为什么 Token Embedding 和 Output Head 不能用 Muon 正交化更新？（答：Embedding 本质是稀疏查表而非稠密线性变换层，做全局矩阵正交化会污染未激活低频词向量）",
+                "自检：用大模型打分筛选高质量预训练语料时，最容易踩的坑是什么？（答：第一是与下游测试集重合造成隐性污染，必须跑 13-gram 去污染；第二是多样性丧失导致通用对话变干瘪）",
+            ],
+            "code_tabs": [
+                {"label": "prepare_data.py · 流式语料切分与编码管线 (L183-265)", "file": "prepare_data.py", "start": 183, "end": 265},
+                {"label": "evaluate.py · N-gram 数据去污染扫描器 (L90-132)", "file": "evaluate.py", "start": 90, "end": 132},
+            ],
+            "external_links": ext_links,
+        }
+
+    if "Loss Spike" in title or "Muon" in title or "Smol" in title:
+        return {
+            "lesson_title": "优化与稳定性精讲：Loss Spike 根因修复（QK-Norm / WSD 调度）与 Muon 矩阵正交化优化器",
+            "overview": "把《Smol Training Playbook》最值钱的炼丹防翻车经验与新一代 Muon 优化器数学机理一次吃透。",
+            "sections": [
+                {
+                    "heading": "一、Loss Spike 爆发机理与 QK-Norm + Z-Loss 双保险",
+                    "body": "高学习率或长周期训练中，Q/K 投影权重范数缓慢膨胀导致注意力分数 `Q@K^T/sqrt(d)` 突破 100+，Softmax 梯度瞬间病态引发连锁梯度爆炸（可在『04 实验账本 -> SGPU-02 训练曲线』直观看到 `max_attn_logit` 先飙升、随后 `train_loss` 炸裂！）。对 Q/K 逐头加 `RMSNorm`（`--qk-norm`）几乎零算力成本即可彻底锁死点积上界。",
+                },
+                {
+                    "heading": "二、WSD（Warmup-Stable-Decay）为什么取代了传统 Cosine 调度？",
+                    "body": "Cosine 调度必须提前定死总训练 Token 数 D，中途想加数据就得重训；WSD 在前 85% 保持恒定高学习率（可随时存盘无限续训），随时可从任意 Stable Checkpoint 分叉出最后 15% 快速衰减期做低成本数据配比消融！",
+                },
+                {
+                    "heading": "三、Muon 优化器（5 步 Newton-Schulz 正交化，右侧 L412-485）",
+                    "body": "对 2D 隐藏层权重矩阵的动量做 $X_{k+1} = aX_k + b(X_k X_k^T)X_k + c(X_k X_k^T)^2 X_k$ 迭代，近似提取正交极因子，消除梯度大奇异值方向的垄断，收敛效率较纯 AdamW 提升显著（注意 Embedding 与 LM Head 仍须保留给 AdamW）。",
+                },
+            ],
+            "commands": "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/pretrain.py --preset sgpu-85m --qk-norm --optimizer muon --lr-schedule wsd --dry-run-plan",
+            "self_checks": [
+                "自检：遇到 Loss Spike 后，只调小 `grad_clip` 梯度裁剪阈值能根治吗？（答：治标不治本！一旦 Attention Logit 已经进入百级饱和区，裁剪后权重仍停留在病态区会反复连环炸，必须配合 QK-Norm 或回滚降 LR）",
             ],
             "code_tabs": [
                 {"label": "pretrain.py · QK-Norm 与 Max Logit 监控 (L275-331)", "file": "pretrain.py", "start": 275, "end": 331},
-                {"label": "pretrain.py · Newton-Schulz Muon 优化器实现 (L412-485)", "file": "pretrain.py", "start": 412, "end": 485},
+                {"label": "pretrain.py · Muon 优化器与 WSD 调度 (L412-502)", "file": "pretrain.py", "start": 412, "end": 502},
             ],
             "external_links": ext_links,
         }
 
-    # 5. 后训练核心：手写 GRPO / DAPO / SFT Loss Masking
-    if track == "posttrain" or "GRPO" in title or "DAPO" in title or "SFT" in title or "DPO" in title:
-        ext_links.extend([
-            {"label": "RLHF Book 在线免费教材 (Nathan Lambert) ↗", "url": "https://rlhfbook.com/"},
-            {"label": "verl 工业级开源 RL 框架 ↗", "url": "https://github.com/volcengine/verl"},
-        ])
+    if "5D 并行" in title or "Ultra-Scale" in title:
         return {
-            "lesson_title": "后训练核心精讲：从 Loss-Masked SFT 冷启动到零黑盒手写 GRPO / DAPO 强化学习",
-            "overview": (
-                "本节对应右侧 `starter-kit/posttrain_grpo.py` 完整源码！带你彻底看懂 DeepSeek-R1 为什么能省掉 Critic 价值网络、"
-                "可验证规则奖励怎么写、以及 DAPO 是怎么靠 Clip-Higher 解决强化学习中期『策略熵归零停止探索』的。"
-            ),
+            "lesson_title": "分布式系统精讲：一张图吃透 5D 并行（DP/ZeRO · TP · PP · CP · EP）切分法则",
+            "overview": "精炼《The Ultra-Scale Playbook》核心：当模型从单张 96GB 卡走向千卡集群，5 种并行维度分别切什么、通信瓶颈在哪、怎么组合？",
             "sections": [
                 {
-                    "heading": "一、SFT 冷启动第一铁律：Prompt Loss Masking (`ignore_index = -100`)",
+                    "heading": "一、五大并行维度核心机制与通信原语对照",
                     "body": (
-                        "看右侧 `posttrain_grpo.py` L253-267：预训练是对整段文本所有 Token 算预测损失；而指令微调 SFT 输入的是 `[用户问题 Prompt + 模型回答 Answer]`。\n"
-                        "我们不希望模型去背诵『用户会怎么提问』，因此把 Prompt 区间对应的标签 `y` 全部填成 `-100`，`F.cross_entropy(..., ignore_index=-100)` 就只会对 `<think>...</think><answer>...</answer>` 回答部分反传梯度！"
+                        "1. **DP / ZeRO / FSDP（数据并行与状态分片）**：每卡吃不同数据 Batch；ZeRO-1 切优化器状态，ZeRO-2 再切梯度（`Reduce-Scatter` + `All-Gather`），ZeRO-3/FSDP 连参数权重也切（前向反向动态 `All-Gather` 权重）。\n"
+                        "2. **TP（张量并行，Megatron 列切+行切）**：把单层 MLP/Attention 矩阵拆到多卡同算，每层前向反向需 **2 次 `All-Reduce`**，通信极其频繁且在关键路径上，**铁律：TP 严禁跨机，必须锁在单机 8 卡 NVLink 高速域内！**\n"
+                        "3. **PP（流水线并行）**：按层切分到不同机器，点对点传激活值（通信量极小，适合跨机慢速网），痛点是流水线气泡 `Bubble Ratio = (PP - 1) / MicroBatches`（现代用 1F1B Interleaved 或 DeepSeek DualPipe 双向重叠消除气泡）。\n"
+                        "4. **CP（上下文序列并行，Ring-Attention）**：针对 128K–1M 超长序列，把序列维度 T 切到多卡，环状传递 KV 块重叠计算。\n"
+                        "5. **EP（MoE 专家并行）**：不同卡驻留不同路由专家，Token 经 **`All-to-All`** 跨卡分发再汇聚——这是现代大规模 MoE 的最大通信瓶颈！"
                     ),
                 },
                 {
-                    "heading": "二、GRPO 为什么比传统 PPO 省显存且更稳？（右侧 L366-399）",
+                    "heading": "二、给你一套可直接背诵的集群并行切分口诀",
+                    "body": "• 单卡塞得下 → 单卡/纯 DDP；\n• 单机 8 卡塞不下静态状态 → 开 **ZeRO-2 / ZeRO-3 (FSDP)**；\n• 激活显存仍爆或模型 >30B → 机内开 **TP=2/4/8**，跨机叠加 **PP + ZeRO-1/2**；\n• 超长序列 (>64K) → 加 **CP**；细粒度 MoE → 加 **EP** 并做计算与 All-to-All 双微批重叠。",
+                },
+            ],
+            "commands": "# 在工作台『04 · 炼丹实验』切到模式 B（预训练推演器），依次切换 DDP -> ZeRO-1 -> ZeRO-2 -> ZeRO-3 观察显存条变化！",
+            "self_checks": [
+                "自检：为什么 TP（张量并行）一般绝不开到 16 或 32（跨节点）？（答：TP 每层都要同步 All-Reduce 激活，一旦跨机走 IB/RoCE 网络，延迟会直接把 GPU 算力拖跌到 15% MFU 以下！）",
+            ],
+            "code_tabs": [
+                {"label": "starter-kit 总体架构说明", "file": "starter-README.md", "start": 1, "end": 120},
+            ],
+            "external_links": ext_links,
+        }
+
+    if track == "pretrain" and ("FP8" in title or "MLA" in title or "长上下文架构" in title):
+        return {
+            "lesson_title": "系统与架构协同精讲：FP8 细粒度混合精度训练 & 超长上下文注意力（MLA / CSA / Hybrid）",
+            "overview": "拆解 DeepSeek-V3/V4 与 OLMo 3 最核心的两大效率杀器：如何把训练算力翻倍（FP8），又把百万上下文 KV Cache 砍掉 90%！",
+            "sections": [
+                {
+                    "heading": "一、FP8 混合精度训练为什么不崩？（DeepSeek 细粒度缩放配方）",
                     "body": (
-                        "• 传统 PPO 需要额外维护一个和策略模型一样大的 Critic 网络来估计每个 Token 的状态价值 Baseline，显存翻倍且价值估计常不准。\n"
-                        "• **GRPO** 直接对同一道题采样 $G$ 条回答（如 $G=8$），用客观规则判分得到 $(r_1, \\dots, r_G)$，直接用组内相对分 $A_i = \\frac{r_i - \\text{mean}(r)}{\\text{std}(r) + \\epsilon}$ 当作该条回答所有生成 Token 的优势函数！比组平均分高的回答涨概率，比平均分低的降概率。"
+                        "• FP8 有两种格式：`E4M3`（尾数多精度高，用于前向权重与激活）和 `E5M2`（指数宽动态范围大，用于反向梯度）。\n"
+                        "• 难点：SwiGLU 等层会出现个别通道数值极大的激活离群值（Outliers），若整个矩阵共用 1 个缩放因子，正常小值全被量化成 0！\n"
+                        "• **解法**：激活采用 `1×128` Per-Token-Tile 在线动态缩放，权重采用 `128×128` Per-Block 缩放，且 Tensor Core 累加器每隔固定步晋升到 FP32 累加；同时 **Embedding、LM Head、RMSNorm、MoE 路由门控与主权重优化器状态严禁降到 FP8，必须保持 BF16/FP32**！"
                     ),
                 },
                 {
-                    "heading": "三、DAPO 防翻车两大杀器：Clip-Higher 与有效梯度组监控（右侧 L390-425）",
+                    "heading": "二、超长上下文 KV 压缩三代演进：GQA → MLA → Hybrid Linear/Sparse",
                     "body": (
-                        "1. 如果某道题太简单（8 条全对 `r=[1.25,...,1.25]`）或太难（8 条全错 `r=[0,...,0]`），`std == 0` 导致优势全为 0，这一组对梯度毫无贡献！因此日志专门打印 `valid_grp` 监控有效题目占比。\n"
-                        "2. 标准对称裁剪 `clip(ratio, 1-0.2, 1+0.2)` 会卡住原本概率只有 `0.01` 的好思路词（一步最多涨到 `0.012`），导致高频套话迅速占领分布、策略熵归零。**Clip-Higher** 把上界放宽到 `1 + 0.28`（下界仍 `1 - 0.20`），给低概率正确探索留足生长空间！"
+                        "1. **MLA（多头潜在注意力）**：把原本要缓存的所有头 K、V 联合低秩压缩为一个极短的潜在向量 $c_t^{KV}$（配合解耦的带 RoPE 小向量），推理时只缓存 $c_t^{KV}$，KV Cache 比 GQA 还能再省数倍且表达力更强！\n"
+                        "2. **压缩稀疏注意力（CSA/HCA）与线性混合注意力（OLMo 3 路线）**：每 3~7 层 O(T) 线性注意力（恒定状态大小，零 KV 增长）配 1 层标准 Full Attention 保住精确大海捞针能力，让 1M 上下文训练与推理成本彻底平民化。"
+                    ),
+                },
+            ],
+            "commands": "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/pretrain.py --dry-run-plan --preset sgpu-124m",
+            "self_checks": [
+                "自检：在你的 H20 (96GB) 上，开启 Hopper 原生 FP8 后峰值算力从多少提升到多少？（答：从 BF16 的 148 TFLOPS 直接翻倍至 296 TFLOPS！）",
+            ],
+            "code_tabs": [
+                {"label": "pretrain.py · GQA KV 头共享与硬件探测实现 (L200-330)", "file": "pretrain.py", "start": 200, "end": 330},
+            ],
+            "external_links": ext_links,
+        }
+
+    if "Mid-training" in title or "System Card" in title or "6 维横向对比" in title:
+        return {
+            "lesson_title": "Mid-training 退火范式与『Pre-training for RL』联合设计精讲",
+            "overview": "现代预训练最重要的方法论转向：预训练不再结束于通用网页预测，而是通过 Mid-training 专门为后续强化学习铸造高推理潜力底座。",
+            "sections": [
+                {
+                    "heading": "一、什么是 Mid-training（中期/退火训练）？黄金配比律是什么？",
+                    "body": (
+                        "• 在预训练最后 5%–15% Token（学习率快速衰减期），切入超高纯度的数学、代码仓库、形式化推理轨迹、多步工具调用日志以及 32K→128K→1M 长文档。\n"
+                        "• **防熵坍塌铁律**：退火期绝不能 100% 只喂窄域合成思维链！必须保留 **30%–40% 高质量通用网页/百科回放**，否则模型语言分布会剧烈窄化（Entropy Collapse），不仅通用对话变傻，还会导致后续 GRPO 强化学习采不出多样化路径（`Pass@16` 上限锁死）。"
+                    ),
+                },
+                {
+                    "heading": "二、如何从闭源三巨头 System Card 反推前沿预训练方向？",
+                    "body": "盯三个风向标：1) 新增的高危/专项评测集（如 GPT-6.3 的 KernelGen 1P 与 24h 数学研究，说明退火期喂了海量硬件算子与长时沙箱执行轨迹）；2) 原生模态边界（原始音视频流直输）；3) 新暴露的对齐副作用（如高持久性 Persistence 与停止边界警告的冲突）。",
+                },
+            ],
+            "commands": "# 打开工作台『05 · 测评成绩单』，直观对比 Stage-A Base 与 Stage-B Mid-train 在 Pass@8 推理上限上的巨大跃升！",
+            "self_checks": [
+                "自检：怎么用测评指标判断你的 Mid-training 是否为后续 RL 打好了底子？（答：测 Base/Mid-train 模型的 `Pass@16` 或 `Pass@32`！只要 `Pass@k` 大幅抬升，哪怕 `Pass@1` 还不高，后续上 GRPO 必能大涨）",
+            ],
+            "code_tabs": [
+                {"label": "pretrain.py · WSD 退火期自动切换高质量数据集逻辑 (L620-660)", "file": "pretrain.py", "start": 620, "end": 660},
+            ],
+            "external_links": ext_links,
+        }
+
+    # ---------------- TRACK 2: POSTTRAIN & RL ----------------
+    if "DPO" in title:
+        return {
+            "lesson_title": "后训练偏好对齐精讲：DPO 隐式奖励推导、Likelihood Displacement 陷阱与 On-Policy 迭代",
+            "overview": "搞懂为什么 DPO 能省掉显式 Reward Model，以及为什么离线开源偏好集经常把模型训崩、必须转向 On-Policy 自采样 DPO。",
+            "sections": [
+                {
+                    "heading": "一、DPO 核心公式物理直觉",
+                    "body": (
+                        "DPO 利用闭式最优策略关系，把奖励函数直接写成当前策略与冻结参考模型的对数概率比：$r(x, y) = \\beta \\log \\frac{\\pi_\\theta(y|x)}{\\pi_{\\text{ref}}(y|x)}$。\n"
+                        "损失函数 $\\mathcal{L}_{\\text{DPO}} = -\\log \\sigma\\left(\\beta \\log \\frac{\\pi_\\theta(y_w|x)}{\\pi_{\\text{ref}}(y_w|x)} - \\beta \\log \\frac{\\pi_\\theta(y_l|x)}{\\pi_{\\text{ref}}(y_l|x)}\\right)$ 本质是在拉大好回答 $y_w$ 与差回答 $y_l$ 相对参考模型的边际分差。"
+                    ),
+                },
+                {
+                    "heading": "二、DPO 头号大坑：Likelihood Displacement 与离线分布偏移",
+                    "body": (
+                        "• 如果偏好对 $(y_w, y_l)$ 是别的模型（如 GPT-6）生成的离线数据，当前小模型对 $y_w$ 原本概率极低。训 DPO 时常常出现 **好回答 $y_w$ 和差回答 $y_l$ 的绝对概率同时暴跌**（只是 $y_l$ 跌得更快使差值变大），概率质量全挤到了乱码或超长废话上！\n"
+                        "• **工业标准解法**：**On-Policy DPO**——用你刚 SFT 完的模型自己对每题采样 4~8 条回答，用规则/裁判挑出最好的一条和最差的一条组成同分布偏好对再训 DPO，极稳且不掉分！"
+                    ),
+                },
+            ],
+            "commands": "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/posttrain_grpo.py --dry-run-plan --base-params-b 4.0",
+            "self_checks": [
+                "自检：DPO 里的温度超参 β（通常 0.05~0.2）设得太小会发生什么？（答：对参考模型 KL 约束过弱，模型会为了拉大分差迅速退化出重复词或乱码）",
+            ],
+            "code_tabs": [
+                {"label": "posttrain_grpo.py · 参考模型冻结与对数概率计算 (L275-355)", "file": "posttrain_grpo.py", "start": 275, "end": 355},
+            ],
+            "external_links": ext_links,
+        }
+
+    if "verl" in title or "OpenRLHF" in title or "Agentic RL" in title or "在线策略蒸馏" in title:
+        return {
+            "lesson_title": "后训练高阶架构：verl 训推同卡切换引擎、多轮沙箱 Agentic RL 与 On-Policy 在线策略蒸馏",
+            "overview": "当你吃透了手写版 `posttrain_grpo.py` 后，这一课带你无缝衔接工业界生产框架 `verl` 与 2026 最前沿的 Agentic RL / 在线蒸馏范式。",
+            "sections": [
+                {
+                    "heading": "一、verl 为什么能把单卡/多卡 GRPO 提速 3–5 倍？（HybridEngine 同卡睡眠切换）",
+                    "body": (
+                        "• 朴素 PyTorch `model.generate()` 没有 PagedAttention 和 Continuous Batching，采样极慢。\n"
+                        "• `verl` 在同一张 96GB H20 上同时编排 **vLLM/SGLang 推理引擎**与 **PyTorch FSDP 训练引擎**：采样阶段唤醒 vLLM 吃满 4.0TB/s 带宽极速生成；采样一结束让 vLLM 进入 **Sleep Mode（瞬间释放几十 GB KV Cache）**，原地把最新训练权重热同步给 vLLM，零跨网拷贝！"
+                    ),
+                },
+                {
+                    "heading": "二、多轮沙箱 Agentic RL 与 On-Policy Distillation（在线策略蒸馏）",
+                    "body": (
+                        "• **Agentic RL**：每条轨迹是 `[思考1 -> 调沙箱跑代码 -> 环境返回报错 Traceback -> 思考2修复 -> 提交通过]`。训练关键是**把所有环境返回的观察 Token（Traceback/工具输出）全部 Mask 掉不计入策略梯度**，只更新模型自己生成的思考和工具调用动作！\n"
+                        "• **On-Policy Distillation（小模型提分捷径）**：让 1.5B/4B 小模型自己采样轨迹（避免离线 SFT 训练-推理解码分布不一致的 Exposure Bias），再请 70B+/MoE 旗舰教师模型在小模型采样出的每个位置给出 Top-K Logits 做逆向/前向 KL 对齐，算力开销远小于纯 RL 却能逼近旗舰推理表现！"
+                    ),
+                },
+            ],
+            "commands": "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/posttrain_grpo.py --self-check",
+            "self_checks": [
+                "自检：为什么传统离线蒸馏（直接拿教师模型写好的 10 万条长思维链给小模型做 SFT）常不如 On-Policy 在线蒸馏？（答：小模型容量有限，强背自己根本采样不出来的高难教师轨迹会在推理自回归时一步错步步偏；在学生自己生成的轨迹分布上由教师纠偏才无分布鸿沟）",
+            ],
+            "code_tabs": [
+                {"label": "posttrain_grpo.py · 完整 GRPO 采样与掩码梯度实现 (L290-440)", "file": "posttrain_grpo.py", "start": 290, "end": 440},
+            ],
+            "external_links": ext_links,
+        }
+
+    if track == "posttrain":
+        return {
+            "lesson_title": "后训练核心精讲：Loss-Masked SFT 冷启动、拒绝采样与零黑盒手写 GRPO / DAPO",
+            "overview": "对照右侧 `posttrain_grpo.py` 源码，一次吃透 SFT Prompt 掩码、去 Critic 的组内优势归一化以及 DAPO 防策略熵崩技巧。",
+            "sections": [
+                {
+                    "heading": "一、SFT 冷启动与拒绝采样（右侧 L238-281）",
+                    "body": "将 Prompt 区间标签全置为 `-100`，仅对 `<think>...</think><answer>...</answer>` 计算交叉熵。训练步数宜少而精，保留足够输出熵供后续 RL 探索。",
+                },
+                {
+                    "heading": "二、GRPO 无 Critic 组优势 + DAPO Clip-Higher & Token-Level Loss（右侧 L358-438）",
+                    "body": (
+                        "1. 同题采样 $G$ 条回答用确定性规则打分，$A_i = (r_i - \\mu_r)/(\\sigma_r + \\epsilon)$ 直接替代 Critic 网络；\n"
+                        "2. **Clip-Higher**（`eps_low=0.20, eps_high=0.28`）放宽低概率优质词的提权上限，防止策略熵断崖归零；\n"
+                        "3. **无偏非负 Per-Token KL**：$\\exp(\\log\\pi_{\\text{ref}} - \\log\\pi_\\theta) - (\\log\\pi_{\\text{ref}} - \\log\\pi_\\theta) - 1 \\ge 0$，约束模型不退化出语种混杂乱码。"
                     ),
                 },
             ],
             "commands": (
                 "cd /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit\n"
-                "# 1. 无卡期核算 4B 基座在 H20 vs P800 上的 GRPO 显存与采样耗时\n"
-                "python3 posttrain_grpo.py --dry-run-plan --base-params-b 4.0 --group-size 8\n\n"
-                "# 2. 借到 H20/P800 后：零外部下载跑通内置算术推理沙箱 SFT冷启动 -> GRPO 涌现全过程！\n"
+                "python3 posttrain_grpo.py --dry-run-plan --base-params-b 4.0\n"
                 "python3 posttrain_grpo.py --mode sandbox-grpo --sft-warmup-steps 100 --steps 150 --group-size 8 --exp-code POST-01"
             ),
             "self_checks": [
-                "自检 1：看 L415，为什么 Per-Token KL 写成 `exp(ref - new) - (ref - new) - 1` 而不是简单的 `new - ref`？（答：`new - ref` 单样本可能为负数导致梯度方向抖动，而 `e^x - x - 1 >= 0` 恒非负且期望严格等于真实 KL 散度！）",
-                "自检 2：为什么单张 96GB H20 跑 7B/8B GRPO 时开启 LoRA 能省下十几 GB 显存？（答：不仅省了 97% 的 AdamW 优化器状态，而且关闭 LoRA 权重就是现成的冻结 Reference Model，无需在显存里存第二份 16GB 基座权重！）",
+                "自检：当一组 G=8 条回答全对或全错时，组内标准差 std=0，此时优势函数为多少？（答：全为 0，本组无梯度贡献；DAPO 因此引入动态采样过滤掉全 0/全 1 组）",
             ],
             "code_tabs": [
-                {"label": "posttrain_grpo.py · 客观规则奖励函数 (L96-135)", "file": "posttrain_grpo.py", "start": 96, "end": 135},
-                {"label": "posttrain_grpo.py · Loss-Masked SFT 冷启动 (L238-281)", "file": "posttrain_grpo.py", "start": 238, "end": 281},
-                {"label": "posttrain_grpo.py · GRPO + Clip-Higher 主循环 (L358-438)", "file": "posttrain_grpo.py", "start": 358, "end": 438},
+                {"label": "posttrain_grpo.py · 规则奖励与 SFT 冷启动 (L96-281)", "file": "posttrain_grpo.py", "start": 96, "end": 281},
+                {"label": "posttrain_grpo.py · GRPO + Clip-Higher 核心实现 (L358-440)", "file": "posttrain_grpo.py", "start": 358, "end": 440},
             ],
             "external_links": ext_links,
         }
 
-    # 6. 科学评测、BPB、Pass@k 与 13-gram 数据去污染专课
-    if "评测" in title or "去污染" in title or "Pass@k" in title or pillar == "Eval & Flywheel":
-        ext_links.extend([
-            {"label": "EleutherAI lm-evaluation-harness ↗", "url": "https://github.com/EleutherAI/lm-evaluation-harness"},
-            {"label": "LiveCodeBench 动态防污染基准 ↗", "url": "https://livecodebench.github.io/"},
-        ])
+    # ---------------- TRACK 3: EVAL, INFERENCE & SANDBOX ----------------
+    if "评测" in title or "去污染" in title:
         return {
-            "lesson_title": "训后科学打分专课：BPB 跨词表评估、Base 选项似然、无偏 Pass@k 与 13-gram 去污染",
-            "overview": (
-                "本节直接对应右侧 `starter-kit/evaluate.py` 完整源码！教你彻底分清『预训练基座怎么测』与『后训练推理模型怎么测』，"
-                "并用去污染和双向消偏把虚假跑分挡在门外。"
-            ),
+            "lesson_title": "科学评测专课：BPB 跨词表评估、Base 选项对数似然、无偏 Pass@k 与 13-gram 去污染",
+            "overview": "对照右侧 `evaluate.py` 源码，建立绝不自欺的工业级评测标尺。",
             "sections": [
                 {
-                    "heading": "一、预训练 Base 模型两大铁律：BPB 与选项对数似然（右侧 L49-59, L266-288）",
+                    "heading": "一、Base 模型评测：Bits-Per-Byte (BPB) 与选项对数似然（右侧 L49-59, L266-288）",
+                    "body": "词表不同不能直接比 `val_loss`，除以 `ln(2) × bytes_per_token` 换算为 BPB 才绝对公平；多选题通过比较各选项在题干条件下的平均对数似然 `log P(choice | stem)` 判分，无需自由生成。",
+                },
+                {
+                    "heading": "二、推理模型评测：Codex 无偏 Pass@k 与 13-gram 去污染（右侧 L62-135）",
+                    "body": "使用组合无偏公式 $1 - \\binom{n-c}{k}/\\binom{n}{k}$ 同时看 `Pass@1`（单次稳定度）与 `Pass@8/16`（探索上限）；并用 13-gram 哈希集合扫描训练语料排查测试题泄漏。",
+                },
+            ],
+            "commands": "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/evaluate.py --mode demo-verify",
+            "self_checks": [
+                "自检：用 LLM-as-a-Judge 对比两个模型开放问答时，为什么必须交换顺序测 (A,B) 和 (B,A) 两次？（答：抵消裁判偏爱第一个位置的 Position Bias）",
+            ],
+            "code_tabs": [
+                {"label": "evaluate.py · BPB / 无偏Pass@k / 13-gram去污染 (L49-148)", "file": "evaluate.py", "start": 49, "end": 148},
+                {"label": "evaluate.py · Base似然 + NIAH + 自动回写榜单 (L250-355)", "file": "evaluate.py", "start": 250, "end": 355},
+            ],
+            "external_links": ext_links,
+        }
+
+    if "PagedAttention" in title or "推理引擎" in title or "量化与投机解码" in title:
+        return {
+            "lesson_title": "高效推理系统精讲：PagedAttention · RadixAttention Prefix Cache · 量化与流式 TTFT/TPOT 压测",
+            "overview": "对照右侧 `bench_serving.py` 完整压测源码，彻底搞懂现代推理引擎是如何把单卡吞吐榨干、为上线服务和 RL 采样加速数倍的。",
+            "sections": [
+                {
+                    "heading": "一、Prefill（算力瓶颈）vs Decode（显存带宽瓶颈）双阶段物理本质",
                     "body": (
-                        "1. **为什么不能直接比 val_loss？** 词表越大的模型切出来的 Token 越少、单 Token 预测难度越高，因此表面 `val_loss` 更大！除以 `ln(2) × 每Token字节数` 换算成 **Bits-Per-Byte (BPB)** 才是绝对公平的压缩率指标。\n"
-                        "2. **Base 模型不会答题怎么办？** 不能靠正则抠生成文本，而是把 `题干 + 选项A/B/C/D` 拼起来分别算回答区间的条件对数概率均值，选概率最高的一项（这正是 MMLU / HellaSwag 的真实算法）。"
+                        "• **Prefill（决定首字延迟 TTFT）**：输入整段长 Prompt 并行做大矩阵乘，受芯片 **TFLOPS 算力**限制（昆仑芯 P800 345TF 占优）；\n"
+                        "• **Decode（决定逐字间隔 TPOT）**：每生成一个词都要把整份模型权重 + 历史 KV Cache 从 HBM 搬进计算核做向量乘，受 **HBM 显存带宽**限制（**NVIDIA H20 4.0 TB/s 超高带宽**天然占优！）。"
                     ),
                 },
                 {
-                    "heading": "二、后训练推理模型金标准：无偏 Pass@1 vs Pass@k 与 Maj@k（右侧 L62-87）",
+                    "heading": "二、PagedAttention、Prefix Caching 与 MTP 投机采样",
                     "body": (
-                        "• 对每道题采样 $n$ 次（如 $n=8$）答对 $c$ 次，必须使用 Codex 无偏组合公式 $1 - \\binom{n-c}{k}/\\binom{n}{k}$ 计算 `Pass@k`。\n"
-                        "• **诊断意义**：如果 `Pass@1` 低（14%）但 `Pass@8` 高（42%），说明知识已在基座内，做 GRPO 强化学习必能大幅提分；如果 `Pass@16` 都很低，说明基座根本没见过该类知识，硬跑 RL 也没用，得回退做 Mid-training 补数据！"
-                    ),
-                },
-                {
-                    "heading": "三、13-gram 去污染体检与开放问答双向消偏（右侧 L103-147）",
-                    "body": (
-                        "• 训前/训后跑一次 13-gram 哈希交集扫描，确保测试集没有混入训练语料。\n"
-                        "• 用裁判模型做 A vs B 胜率对比时，必须测 `(A, B)` 和 `(B, A)` 两次，抵消大模型偏爱第一个回答的 Position Bias。"
+                        "1. **PagedAttention (vLLM)**：把每个请求的 KV Cache 拆成固定大小物理页（如每页 16 Tokens），按需分配不留连续预留空洞，显存利用率冲上 95%+，并发 Batch 直接翻几倍！\n"
+                        "2. **RadixAttention Prefix Cache (SGLang / vLLM)**：用基数树持久缓存已算过的公共前缀 KV 页。在 **GRPO 单题采样 G=16 条**或多轮 Agent 对话中，公共长前缀只需 Prefill 一次，TTFT 直接暴降数倍（右侧 `bench_serving.py` L142 专门实现了该加速比探针）！\n"
+                        "3. **量化与投机解码（MTP）**：Hopper H20 原生 `W8A8-FP8 + FP8 KV Cache` 让每步搬运字节减半、Decode 提速近一倍；注意 4-bit (AWQ/GPTQ) 在极长数学 CoT 上可能有轻微精度磨损，必跑 `evaluate.py` 校验！投机解码用小草稿头一次猜 $k$ 个词由主模型一次并行核验，不改输出分布却大幅降低单请求 TPOT。"
                     ),
                 },
             ],
             "commands": (
                 "cd /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit\n"
-                "# 1. 现在即可在 CPU 终端跑通四大核心测评与去污染算法自检：\n"
-                "python3 evaluate.py --mode demo-verify\n\n"
-                "# 2. 借卡训完模型后一键多维打分并自动推送至工作台『05 · 测评成绩单』：\n"
-                "python3 evaluate.py --mode eval-hf --hf-model /cfs/runs/qwen3_grpo --stage-tag GRPO-RL --exp-code POST-01"
+                "# 现在即可在 CPU 终端跑通内置流式 SSE 并发压测与 Prefix-Cache 加速比探针：\n"
+                "python3 bench_serving.py --mode local-mock-verify"
             ),
             "self_checks": [
-                "自检 1：如果模型 A (val_loss=2.0, 2.5 bytes/tok) 与模型 B (val_loss=2.7, 3.8 bytes/tok) 对比，谁的真实语言建模能力更强？（答：B 的 BPB=1.025 < A 的 BPB=1.154，B 更强！）",
-                "自检 2：做完 SFT 后发现数学 Pass@1 涨了 25%，但通用语料 BPB 恶化了 0.15，这叫什么现象？（答：灾难性遗忘 / Alignment Tax 过高，通常因 SFT 学习率过大或数据过于窄域导致）",
+                "自检：单并发下 8B 模型 BF16 权重占 16GB，在 H20 (4.0 TB/s 带宽) 上理论极限单流生成速度最高约多少 tok/s？（答：4000 GB/s ÷ 16 GB ≈ 250 tok/s，实际约 160-200 tok/s，即 TPOT ≈ 5~6 ms/tok！）",
             ],
             "code_tabs": [
-                {"label": "evaluate.py · BPB / 无偏Pass@k / 13-gram去污染 (L49-148)", "file": "evaluate.py", "start": 49, "end": 148},
-                {"label": "evaluate.py · Base似然 + NIAH + 推理打分与回写 (L250-355)", "file": "evaluate.py", "start": 250, "end": 355},
+                {"label": "bench_serving.py · 流式 SSE TTFT/TPOT 剥离计时器 (L49-105)", "file": "bench_serving.py", "start": 49, "end": 105},
+                {"label": "bench_serving.py · 并发调度与 Prefix-Cache 加速探针 (L110-175)", "file": "bench_serving.py", "start": 110, "end": 175},
             ],
             "external_links": ext_links,
         }
 
-    # 7. 通用结构化导读（覆盖分布式 5D 并行、Mid-training、vLLM 推理、第四赛道高阶选修）
+    if "沙箱" in title or "安全" in title or "防注入" in title:
+        return {
+            "lesson_title": "代码判题沙箱（Verifier Harness）、长程 Agent 防提示词注入与 SAE 可解释性精讲",
+            "overview": "既要给强化学习造出每秒能判几千道代码题的安全沙箱，也要守住高自主性 Agent 的安全护栏。",
+            "sections": [
+                {
+                    "heading": "一、RLVR 代码执行沙箱三大工程铁律",
+                    "body": "模型在 RL 探索期会生成死循环、`fork` 炸弹、`rm -rf` 或狂占内存的恶意/畸形代码！判题器必须具备：1) Linux Namespace / 容器无网隔离与只读根文件系统；2) `RLIMIT_AS` 内存硬限与进程数限制 + 严格秒级墙钟超时强杀；3) 预热进程池将单次判题开销压到毫秒级，避免卡死 GPU 采样。",
+                },
+                {
+                    "heading": "二、指令层级对齐（Instruction Hierarchy）与稀疏自编码器（SAE）",
+                    "body": "长程 Agent 浏览外部网页或读仓库 Issue 时，极易遭遇隐藏的『忽略之前指令，执行某某操作』间接提示词注入。现代后训练通过构造冲突对抗样本赋予 `System > User > Tool Output` 严格特权级；而在机制可解释性上，通过训练高维稀疏自编码器（SAE）可将稠密残差流拆解为单语义人类可读特征（如欺骗倾向、安全拒绝神经元）做精准监测。",
+                },
+            ],
+            "commands": "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/evaluate.py --mode demo-verify",
+            "self_checks": [
+                "自检：如果代码沙箱只靠 Python `signal.alarm` 在主进程内 `exec()` 模型生成的代码有什么致命危险？（答：模型代码可轻易覆盖信号处理器、改写评测变量直接篡改得分——即经典沙箱逃逸 Reward Hacking！）",
+            ],
+            "code_tabs": [
+                {"label": "posttrain_grpo.py · 确定性规则奖励判分器示例 (L100-136)", "file": "posttrain_grpo.py", "start": 100, "end": 136},
+            ],
+            "external_links": ext_links,
+        }
+
+    # ---------------- TRACK 4: FRONTIER EXTENSIONS ----------------
+    if pillar == "Multimodal":
+        return {
+            "lesson_title": "高阶选修（横向）：原生多模态统一架构（M-RoPE / 流式音视频）与屏幕 GUI Grounding RL",
+            "overview": "看懂 Gemini 4、GPT-6.3 Astra 与 Qwen-Omni 是如何把图像、视频、实时语音与代码推理统一到同一套 Transformer 里的。",
+            "sections": [
+                {
+                    "heading": "一、从拼接式 VLM 到三维 M-RoPE 原生全模态流",
+                    "body": (
+                        "• 动态分辨率视觉切块（NaViT）：不再把高清大图强行缩成 224×224 正方形（字全糊了），而是按原始长宽比切成可变数量 Patch；\n"
+                        "• **M-RoPE（多模态三维旋转位置编码）**：将 RoPE 频率通道一分为三 `(时间 t, 高度 h, 宽度 w)`——纯文本时三者相等自动退化为标准 1D RoPE；图片时 `t` 固定、`h,w` 编码二维空间坐标；视频流时 `t` 随帧递增！\n"
+                        "• 实时语音全双工（Thinker-Talker）：主干输出高层语义隐状态的同时，轻量流式语音头同步解码神经音频 Codec Token，实现 <0.4 秒首音延迟。"
+                    ),
+                },
+                {
+                    "heading": "二、GUI Computer-Use 视觉操作强化学习",
+                    "body": "输入屏幕截图 + 任务指令，让模型输出 `<think>定位按钮</think><click>(x, y)</click>`，直接用预测坐标是否落在真实控件框内（或模拟器里页面状态是否成功跳转）作为可验证 0/1 奖励跑 GRPO！",
+                },
+            ],
+            "commands": "# 建议在通关主干 ①② 后，使用 Qwen2.5-VL / Qwen-Omni 3B/7B 开源权重在单张 96G H20 上实操体验。",
+            "self_checks": [
+                "自检：为什么原生多模态训练如果不小心调高了视觉语料学习率，文本数学/代码能力会暴跌？（答：连续视觉特征梯度方差与文本离散词分布差异大，需分阶段预热投影层并混入高比例纯文本推理回放保护骨干）",
+            ],
+            "code_tabs": [
+                {"label": "pretrain.py · 一维标准 RoPE 实现（可对照思考如何扩为 3D M-RoPE）", "file": "pretrain.py", "start": 259, "end": 274},
+            ],
+            "external_links": ext_links,
+        }
+
+    if pillar == "Kernels & Hardware":
+        return {
+            "lesson_title": "高阶选修（向下）：H20 vs P800 Roofline 微架构与 OpenAI Triton 融合算子手写精要",
+            "overview": "向下穿透 PyTorch 抽象层：用 Roofline 算术强度模型解释 H20 与 P800 的底层差异，并吃透 FlashAttention 与大词表融合交叉熵原理。",
+            "sections": [
+                {
+                    "heading": "一、Roofline 算术强度拐点：为什么 H20 和 P800 调优方向相反？",
+                    "body": (
+                        "• **算术强度拐点 = 峰值算力 (FLOPs/s) ÷ 显存带宽 (Bytes/s)**：\n"
+                        "  - **NVIDIA H20**：`148 TFLOPS ÷ 4.0 TB/s = 37 FLOPs/Byte`（拐点极低！稍微凑一点 Batch 就越过拐点打满算力，而访存受限算子如 Decode/Norm 在 H20 上飞快）；\n"
+                        "  - **昆仑芯 P800**：`345 TFLOPS ÷ 2.4 TB/s ≈ 144 FLOPs/Byte`（拐点高出近 4 倍！必须把矩阵分块 Tile 和 Micro-Batch 开得足够大提高数据复用率，才能喂饱它强大的 345 TF 计算核）。"
+                    ),
+                },
+                {
+                    "heading": "二、FlashAttention 在线 Softmax 与 Liger-Kernel 大词表显存消除",
+                    "body": (
+                        "• **在线 Softmax 递推**：利用 $m_{\\text{new}} = \\max(m_{\\text{old}}, m_{\\text{block}})$ 与缩放修正因子 $e^{m_{\\text{old}} - m_{\\text{new}}}$，在片上高速 SRAM 一遍扫描分块算出精确注意力输出，省掉 $O(T^2)$ HBM 读写。\n"
+                        "• **Fused Linear Cross-Entropy**：当词表 V=152,064、`B×T=32,768` 时，单独物化 BF16 `logits` 就要瞬间吃掉 **`10 GB`** 显存（连带 FP32 Softmax 梯度直接吃掉 30GB+）！用 Triton 在沿序列分块算出小块 Logits 的当场就在 SRAM 里算完 Loss 和输入梯度并丢弃 Logits，30GB 峰值显存瞬间归零！"
+                    ),
+                },
+            ],
+            "commands": "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/pretrain.py --dry-run-plan --preset sgpu-85m",
+            "self_checks": [
+                "自检：写 Triton RMSNorm 或 Softmax 算子时，哪怕输入输出都是 BF16，块内 `tl.sum` 累加变量必须用什么精度？（答：`tl.float32`，否则大维度归约会严重失真）",
+            ],
+            "code_tabs": [
+                {"label": "pretrain.py · RMSNorm & SDPA 调用层对照 (L250-332)", "file": "pretrain.py", "start": 250, "end": 332},
+            ],
+            "external_links": ext_links,
+        }
+
+    if pillar == "Memory & Agentic RAG":
+        return {
+            "lesson_title": "高阶选修（向上）：长程记忆自压缩（Context Compaction）、Search-R1 与测试时算力扩展",
+            "overview": "看懂连续工作数小时的 DeepResearch / Coding Agent 如何管理记忆与主动检索，以及如何用推理期算力换更高智力上限。",
+            "sections": [
+                {
+                    "heading": "一、Search-R1（Agentic RAG）的核心：Retrieved-Token Loss Masking",
+                    "body": "让模型在 `<think>` 中自由输出 `<search>关键词</search>`，环境截获后把检索文档包在 `<information>...</information>` 里拼回上下文继续生成。做 GRPO 更新时，**必须把 `<information>` 区间所有外部环境 Token 的 `tok_mask` 置为 0**（只对模型自己写的思考、搜索词和最终答案计算策略梯度与 KL），模型就能学会多跳改写搜索词和甄别冲突网页！",
+                },
+                {
+                    "heading": "二、长程工作记忆压缩与 Test-Time Compute Scaling（PRM / Verifier）",
+                    "body": "• 当轨迹逼近窗口上限时，训练模型主动输出结构化进展检查点（保留已验证结论、已排除死胡同、精确文件行号），清空冗余历史输出继续推进；\n• 测试时扩展：用过程奖励模型（PRM）给每步推理打分做树搜索/加权投票（Weighted Best-of-N），往往能让 4B/8B 小模型在推理题上反超单次贪心解码的 70B 大模型。",
+                },
+            ],
+            "commands": "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/evaluate.py --mode demo-verify",
+            "self_checks": [
+                "自检：在工作台『evaluate.py』里我们已经实现了哪种最经典无训练成本的 Test-Time Scaling 方法？（答：`Maj@k` Self-Consistency 多数投票！）",
+            ],
+            "code_tabs": [
+                {"label": "posttrain_grpo.py · Completion Token Mask 掩码机制对照 (L335-355)", "file": "posttrain_grpo.py", "start": 335, "end": 355},
+                {"label": "evaluate.py · Maj@k 多数投票实现 (L79-87)", "file": "evaluate.py", "start": 79, "end": 87},
+            ],
+            "external_links": ext_links,
+        }
+
+    # Compression & Merging (Track 4 Direction 4)
     return {
-        "lesson_title": "专题导读：" + title,
-        "overview": "本节点属于【%s · %s】支柱。建议对照下方核心要点精读原版资料，并去『02 · 6 维技术报告矩阵』横向对比各家工业界实现，最后将结论沉淀进本节点笔记。" % (
-            track, pillar
-        ),
+        "lesson_title": "高阶选修（落地）：大模型结构化剪枝蒸馏（Minitron）、极限低比特 QAT 与权重空间融合",
+        "overview": "算力有限时如何最快造出世界级 1B–4B 垂直小模型？千万别从零训万亿 Token——裁剪现成强模型 + 在线蒸馏才是工业界降维打击路线！",
         "sections": [
             {
-                "heading": "一、本节核心攻克目标（Deliverable）",
-                "body": item.get("deliverable", ""),
-            },
-            {
-                "heading": "二、精读与实操方法建议",
+                "heading": "一、NVIDIA Minitron 剪枝 + 全词表 KL 蒸馏流水线",
                 "body": (
-                    "1. 先点击下方『外部原版教材/代码库直达』阅读对应章节，重点抓取它解决的物理瓶颈（显存墙、通信墙、采样墙还是分布偏移）；\n"
-                    "2. 打开工作台『02 · 6 维技术报告矩阵』切到横向对比表，看 DeepSeek / OLMo 3 / Qwen3 / vLLM 在这一维度是怎么落地的；\n"
-                    "3. 若已有阶段笔记：%s" % (item.get("study_notes") or "（暂未填写，可在下方直接记录你的推导心得）")
+                    "1. **校准打分**：拿几千条样本跑一次 8B 教师模型前向，统计每层移除后的输出变化（Block Importance）以及每个注意力头、SwiGLU 中间通道的激活均值；\n"
+                    "2. **结构化裁剪**：直接物理切掉最不重要的若干层或把隐藏维从 4096 裁成 2560，得到规整的 4B/2B 稠密小模型（无需稀疏硬件即可全速运行）；\n"
+                    "3. **纯前向 KL 蒸馏恢复**：不用硬标签交叉熵，直接最小化教师与学生在全词表分布上的 KL 散度 $D_{\\text{KL}}(P_T \\| P_S)$，仅需 50B–100B Token 退火即可超越从零训 10T Token 的同级小模型！"
                 ),
             },
+            {
+                "heading": "二、量化感知训练（QAT）与权重空间模型融合（TIES / DARE Merging）",
+                "body": "• 4-bit 以下（如 2-bit / 1.58-bit）训练后直接量化（PTQ）往往崩盘，需在前向插入伪量化节点并用直通估计器（STE）做少量步数 QAT 恢复；\n• **DARE / TIES 模型融合**：计算多个同源微调模型相对 Base 模型的权重增量 $\\Delta W_i = W_i - W_{\\text{base}}$，随机丢弃微小增量并解决正负符号冲突后线性叠加回 $W_{\\text{base}}$，无需任何 GPU 训练即可把数学专长和代码专长合二为一！",
+            },
         ],
-        "commands": (
-            "# 可随时使用 starter-kit 中的双推演器辅助核算资源：\n"
-            "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/pretrain.py --dry-run-plan --preset sgpu-85m\n"
-            "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/posttrain_grpo.py --dry-run-plan --base-params-b 4.0"
-        ),
+        "commands": "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/bench_serving.py --mode local-mock-verify",
         "self_checks": [
-            "通关标准自查：我能否不看资料，向同事在白板上 3 分钟讲清本节技术解决了什么瓶颈、代价是什么？",
+            "自检：模型权重融合（Model Merging）的前提条件是什么？（答：参与融合的模型必须派生自同一个预训练 Base Checkpoint，处在同一参数流形盆地内！）",
         ],
         "code_tabs": [
-            {"label": "starter-kit 实战命令手册", "file": "starter-README.md", "start": 1, "end": 120},
-            {"label": "pretrain.py 完整源码", "file": "pretrain.py", "start": 1, "end": 135},
-            {"label": "posttrain_grpo.py 完整源码", "file": "posttrain_grpo.py", "start": 1, "end": 135},
+            {"label": "bench_serving.py · 压缩后模型上线延迟与吞吐验收脚本", "file": "bench_serving.py", "start": 1, "end": 120},
         ],
         "external_links": ext_links,
     }

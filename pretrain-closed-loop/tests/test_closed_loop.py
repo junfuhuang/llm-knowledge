@@ -174,6 +174,29 @@ def run_tests():
         )
         assert "ALL EVALUATION & DECONTAMINATION CHECKS PASSED!" in eval_out
 
+        # 10. Streaming Serving Benchmark & Prefix-Cache Probe CLI Check
+        bench_script = os.path.join(PROJECT_ROOT, "starter-kit", "bench_serving.py")
+        bench_out = subprocess.check_output(
+            [sys.executable, bench_script, "--mode", "local-mock-verify"],
+            universal_newlines=True,
+        )
+        assert "ALL SERVING BENCHMARK & PREFIX-CACHE CHECKS PASSED!" in bench_out
+
+        # 11. Experiment Training Curve Upload & Full JSON Snapshot Dump/Restore
+        code, exps_list = http_json(base_url, "GET", "/api/experiments")
+        first_exp_id = exps_list["items"][0]["id"]
+        code, upd_curve = http_json(
+            base_url, "POST", "/api/experiments/%d/metrics" % first_exp_id,
+            {"records": [{"step": 10, "train_loss": 5.2, "grad_norm": 1.1}, {"step": 20, "train_loss": 4.1, "grad_norm": 0.8}]},
+        )
+        assert code == 200 and "train_loss" in upd_curve["metrics_json"]
+
+        code, snap = http_json(base_url, "GET", "/api/snapshot")
+        assert code == 200 and len(snap["roadmap_items"]) >= 28
+        code, restored = http_json(base_url, "POST", "/api/snapshot/restore", {"snapshot": snap})
+        assert code == 200 and restored["ok"] is True
+        assert os.path.isfile(os.path.join(test_vault_dir, "db_snapshot.json"))
+
         server.shutdown()
         server.server_close()
         print("ALL FULL-LIFECYCLE (PRETRAIN + POSTTRAIN + EVAL/INFER) TESTS PASSED!")

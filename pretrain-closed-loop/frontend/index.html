@@ -56,8 +56,12 @@
           <p>① 预训练铸底座 → ② 后训练(SFT/GRPO)激推理 → ③ 科学评测防污染 → ④ 推理引擎提吞吐</p>
         </div>
         <button class="btn btn-primary btn-block" id="btnExportVault">
-          导出全栈 Markdown 知识库 (Git)
+          导出全栈 Markdown + 快照 (Git)
         </button>
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-sm btn-ghost" style="flex:1" id="btnDownloadSnap">下载 JSON 备份</button>
+          <button class="btn btn-sm btn-ghost" style="flex:1" id="btnRestoreSnap">从快照恢复</button>
+        </div>
         <div class="db-status" id="dbStatusText">SQLite 全栈库已连接</div>
       </div>
     </aside>

@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS experiments (
     status TEXT NOT NULL DEFAULT 'planned' CHECK (status IN ('planned', 'running', 'completed', 'pitfall_logged')),
     pitfall_postmortem TEXT DEFAULT '',
     conclusion TEXT DEFAULT '',
+    metrics_json TEXT DEFAULT '',               -- JSON array of step-by-step training dynamics (loss/grad_norm/max_logit/reward/entropy)
     related_report_id INTEGER DEFAULT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,

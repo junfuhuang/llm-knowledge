@@ -18,5 +18,7 @@
 - **[结构化 Markdown 知识沉淀库 (Knowledge Vault)](./pretrain-closed-loop/knowledge-vault/README.md)**（路线图、13 篇前沿报告 6 维横向对比大表、实验与踩坑账本）
 - **[H20 / 昆仑芯 P800 按需借卡单文件实战套件 (Starter Kit)](./pretrain-closed-loop/starter-kit/README.md)**：
   - [`prepare_data.py`](./pretrain-closed-loop/starter-kit/prepare_data.py)：零依赖手写 Byte-Level BPE 分词器与二进制语料分片打包
-  - [`pretrain.py`](./pretrain-closed-loop/starter-kit/pretrain.py)：现代预训练主程序（含 `RoPE/RMSNorm/SwiGLU/GQA/QK-Norm`、内置 `Muon`、`WSD` 退火与 15 分钟防回收断点续训）
+  - [`pretrain.py`](./pretrain-closed-loop/starter-kit/pretrain.py)：现代预训练主程序（含 `RoPE/RMSNorm/SwiGLU/GQA/QK-Norm`、内置 `Muon`、`WSD` 退火、15 分钟防回收断点续训与 `metrics.jsonl` 曲线同步）
   - [`posttrain_grpo.py`](./pretrain-closed-loop/starter-kit/posttrain_grpo.py)：从零手写纯 PyTorch 后训练主程序（`Assistant-Only SFT 冷启动` + `GRPO / DAPO Clip-Higher 可验证强化学习`）
+  - [`evaluate.py`](./pretrain-closed-loop/starter-kit/evaluate.py)：大模型全栈科学评测与 13-gram 去污染打分套件（`PPL/BPC` + `Pass@k` + `LLM-as-a-Judge 去位置偏置` + Badcase 自动回流工作台）
+  - [`bench_serving.py`](./pretrain-closed-loop/starter-kit/bench_serving.py)：流式推理服务并发压测与 Prefix-Cache 加速比探针（实测 `TTFT`、`TPOT`、`tok/s` 与冷热缓存命中比）

@@ -6,7 +6,9 @@ Authoritative Full-Stack LLM Seed Data across 3 Complete Lifecycle Tracks:
   Track 3 (eval_infer) : 补齐拼图 —— 科学评测防污染、高效推理系统 (vLLM/KV量化) 与 Agent 沙箱安全
 """
 
-from backend.db import now_iso
+import json
+import os
+from backend.db import BASE_DIR, DEFAULT_DB_PATH, now_iso
 
 
 # =====================================================================
@@ -1068,6 +1070,36 @@ EVAL_SCORECARDS_SEED = [
 ]
 
 
+SAMPLE_CURVES_BY_CODE = {
+    "SGPU-01": [
+        {"step": 100, "train_loss": 8.92, "grad_norm": 1.85, "max_attn_logit": 11.2, "mfu_pct": 44.1},
+        {"step": 500, "train_loss": 5.64, "grad_norm": 1.12, "max_attn_logit": 14.5, "mfu_pct": 46.8},
+        {"step": 1000, "train_loss": 4.21, "grad_norm": 0.89, "max_attn_logit": 16.0, "mfu_pct": 47.2},
+        {"step": 2000, "train_loss": 3.45, "grad_norm": 0.74, "max_attn_logit": 17.8, "mfu_pct": 47.5},
+        {"step": 3000, "train_loss": 3.12, "grad_norm": 0.68, "max_attn_logit": 18.4, "mfu_pct": 47.6},
+        {"step": 3800, "train_loss": 2.98, "grad_norm": 0.64, "max_attn_logit": 18.9, "mfu_pct": 47.5},
+        {"step": 4500, "train_loss": 2.71, "grad_norm": 0.51, "max_attn_logit": 17.6, "mfu_pct": 47.7},
+    ],
+    "SGPU-02": [
+        {"step": 200, "train_loss": 6.40, "grad_norm": 1.40, "max_attn_logit": 21.0, "mfu_pct": 48.0},
+        {"step": 800, "train_loss": 4.10, "grad_norm": 1.15, "max_attn_logit": 48.5, "mfu_pct": 48.4},
+        {"step": 1400, "train_loss": 3.55, "grad_norm": 1.62, "max_attn_logit": 89.0, "mfu_pct": 48.2},
+        {"step": 1800, "train_loss": 7.85, "grad_norm": 38.40, "max_attn_logit": 134.2, "mfu_pct": 47.9},
+        {"step": 2200, "train_loss": 3.32, "grad_norm": 0.92, "max_attn_logit": 19.4, "mfu_pct": 48.5},
+        {"step": 3200, "train_loss": 2.84, "grad_norm": 0.71, "max_attn_logit": 18.8, "mfu_pct": 48.6},
+        {"step": 4000, "train_loss": 2.58, "grad_norm": 0.58, "max_attn_logit": 18.1, "mfu_pct": 48.7},
+    ],
+    "POST-01": [
+        {"step": 10, "reward": 0.22, "exact_acc": 8.5, "entropy": 1.18, "avg_len": 24.0},
+        {"step": 30, "reward": 0.41, "exact_acc": 22.0, "entropy": 0.95, "avg_len": 33.5},
+        {"step": 60, "reward": 0.68, "exact_acc": 46.5, "entropy": 0.78, "avg_len": 44.0},
+        {"step": 90, "reward": 0.92, "exact_acc": 67.0, "entropy": 0.64, "avg_len": 51.2},
+        {"step": 120, "reward": 1.09, "exact_acc": 84.0, "entropy": 0.53, "avg_len": 54.8},
+        {"step": 150, "reward": 1.18, "exact_acc": 92.5, "entropy": 0.48, "avg_len": 56.0},
+    ],
+}
+
+
 def _insert_evals(conn, eval_list, ts):
     for ev in eval_list:
         conn.execute(
@@ -1143,6 +1175,10 @@ def _insert_batch(conn, roadmap_list, reports_list, signals_list, exps_list, ts)
         )
 
     for exp in exps_list:
+        m_json = exp.get("metrics_json") or (
+            json.dumps(SAMPLE_CURVES_BY_CODE[exp["exp_code"]])
+            if exp["exp_code"] in SAMPLE_CURVES_BY_CODE else ""
+        )
         conn.execute(
             """
             INSERT INTO experiments (
@@ -1150,16 +1186,16 @@ def _insert_batch(conn, roadmap_list, reports_list, signals_list, exps_list, ts)
                 tokens_b, architecture_spec, optimizer_spec, precision_spec,
                 parallel_spec, hardware_spec, est_flops, est_vram_gb,
                 val_loss, achieved_mfu, status, pitfall_postmortem, conclusion,
-                created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
+                metrics_json, created_at, updated_at
+            ) VALUES (%s)
+            """ % ", ".join(["?"] * 23),
             (
                 exp["track"], exp["exp_code"], exp["title"], exp["stage"], exp["hypothesis"],
                 exp["model_params_m"], exp["active_params_m"], exp["tokens_b"],
                 exp["architecture_spec"], exp["optimizer_spec"], exp["precision_spec"],
                 exp["parallel_spec"], exp["hardware_spec"], exp["est_flops"],
                 exp["est_vram_gb"], exp["val_loss"], exp["achieved_mfu"],
-                exp["status"], exp["pitfall_postmortem"], exp["conclusion"], ts, ts,
+                exp["status"], exp["pitfall_postmortem"], exp["conclusion"], m_json, ts, ts,
             ),
         )
 
@@ -1170,6 +1206,13 @@ def seed_if_empty(db, force=False):
     existing databases by appending missing tracks (`posttrain`, `eval_infer`, `frontier_ext`).
     """
     ts = now_iso()
+
+    if not force and db.is_empty() and os.path.abspath(db.db_path) == os.path.abspath(DEFAULT_DB_PATH):
+        snap_file = os.path.join(BASE_DIR, "knowledge-vault", "db_snapshot.json")
+        if os.path.isfile(snap_file):
+            with open(snap_file, "r", encoding="utf-8") as sf:
+                db.restore_snapshot(json.load(sf))
+            return True
 
     if force or db.is_empty():
         conn = db.connect()
@@ -1258,5 +1301,17 @@ def seed_if_empty(db, force=False):
             upgraded = True
         finally:
             conn.close()
+
+    # Backfill sample diagnostic curves onto existing SGPU-01/02 & POST-01 if empty
+    conn = db.connect()
+    try:
+        for code, curve in SAMPLE_CURVES_BY_CODE.items():
+            row = conn.execute("SELECT id, metrics_json FROM experiments WHERE exp_code = ?", (code,)).fetchone()
+            if row and not row.get("metrics_json"):
+                conn.execute("UPDATE experiments SET metrics_json = ? WHERE id = ?", (json.dumps(curve), row["id"]))
+                upgraded = True
+        conn.commit()
+    finally:
+        conn.close()
 
     return upgraded

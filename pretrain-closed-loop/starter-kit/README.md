@@ -12,6 +12,9 @@
 4. `evaluate.py`：**零黑盒训后多维测评、无偏打分与 13-gram 数据去污染套件**：
    - 完整实现：**跨词表公平指标 `BPB (Bits-Per-Byte)`**、**Base 模型选项对数似然打分（MMLU/HellaSwag 原理）**、**长上下文大海捞针（NIAH）**、**后训练 Codex 无偏 `Pass@1 / Pass@k / Maj@k`**、**13-gram 训练语料去污染扫描** 与 **双向盲评位置消偏**；
    - 跑完测评可自动将成绩单推送至工作台 **`05 · 测评成绩单 & 演进榜`**！
+5. `bench_serving.py`：**零依赖流式推理服务并发压测与 Prefix-Cache 探针套件**：
+   - 基于真实 OpenAI 兼容 SSE 流（`stream=True`）精确剥离 **`TTFT`（首字延迟 P50/P95）**、**`TPOT`（逐字解码间隔）**、**并发输出总吞吐 (`tok/s` / `QPS`)**，并内置 **Prefix Caching / RadixAttention 共享长前缀命中加速比探针**；
+   - 无卡期在当前 CPU 终端运行 `python3 bench_serving.py --mode local-mock-verify` 即可拉起本地模拟流式引擎完成端到端压测校验！
 
 ---
 

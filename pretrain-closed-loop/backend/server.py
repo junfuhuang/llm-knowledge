@@ -22,7 +22,7 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 from backend.db import PretrainDatabase
-from backend.exporter import export_knowledge_vault
+from backend.exporter import DEFAULT_VAULT_DIR, export_knowledge_vault
 from backend.seed_data import seed_if_empty
 from backend.tutorials import build_roadmap_tutorial, read_source_slice
 
@@ -323,6 +323,9 @@ def make_handler(db):
                     items = db.list_evaluations(stage_tag=qs.get("stage_tag", [None])[0])
                     return self._send_json(200, {"items": items})
 
+                if path == "/api/snapshot":
+                    return self._send_json(200, db.dump_snapshot())
+
                 if path.startswith("/api/"):
                     return self._send_json(404, {"error": "Unknown API endpoint: %s" % path})
 
@@ -392,6 +395,25 @@ def make_handler(db):
                 if path == "/api/export":
                     result = export_knowledge_vault(db)
                     return self._send_json(200, result)
+
+                if path == "/api/snapshot/restore":
+                    snap_data = payload.get("snapshot")
+                    if not snap_data:
+                        vault_snap = os.path.join(DEFAULT_VAULT_DIR, "db_snapshot.json")
+                        if not os.path.isfile(vault_snap):
+                            return self._send_json(404, {"error": "knowledge-vault/db_snapshot.json not found"})
+                        with open(vault_snap, "r", encoding="utf-8") as sf:
+                            snap_data = json.load(sf)
+                    dash = db.restore_snapshot(snap_data)
+                    return self._send_json(200, {"ok": True, "dashboard": dash})
+
+                m_metrics = re.match(r"^/api/experiments/(\d+)/metrics$", path)
+                if m_metrics:
+                    records = payload.get("records")
+                    if not isinstance(records, list):
+                        return self._send_json(400, {"error": "records must be a list of step dicts"})
+                    updated = db.update_experiment(int(m_metrics.group(1)), {"metrics_json": json.dumps(records, ensure_ascii=False)})
+                    return self._send_json(200, updated) if updated else self._send_json(404, {"error": "Experiment not found"})
 
                 if path == "/api/reset-seed":
                     seed_if_empty(db, force=True)

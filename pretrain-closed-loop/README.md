@@ -1,44 +1,48 @@
-# LLM Pre-training Closed-Loop Workbench（大模型预训练系统学习与研究闭环系统）
+# LLM Full-Lifecycle Closed-Loop Workbench（大模型全生命周期学习与研究闭环工作台）
 
-基于「**体系化课程打底 → 一线开源技术报告 6 维精读 → 高信噪比持续追踪 → 小规模炼丹消融与算力推演 → Git Markdown 结构化沉淀**」四线闭环方案构建的全栈学习与研究工作台。
+基于「**四赛道全景地图（预训练 + 后训练 + 评测推理沙箱 + 高阶选修） → 分屏中文精讲与源码走读 → 一线报告 6 维精读 → 单卡实验与 SVG 曲线诊断 → 科学评测打分与 Badcase 飞轮 → Git Markdown & JSON 无损双向同步**」构建的全栈学习与研究闭环系统。
 
 ## 一、闭环系统架构
 
 ```text
 pretrain-closed-loop/
 ├── start.sh                    # 一键启动脚本 (默认监听 0.0.0.0:8080)
+├── ensure_running.sh           # 幂等后台自启守护脚本（登录环境自动拉起）
 ├── backend/
-│   ├── schema.sql              # SQLite 关系型数据库表结构（含外键关联与索引）
-│   ├── db.py                   # SQLite 数据访问层与闭环晋升事务
-│   ├── seed_data.py            # 预置 CS336/HF Playbooks 4阶段路线图、DeepSeek/OLMo/Qwen/闭源信号 6维拆解、实验模板
-│   ├── exporter.py             # SQLite -> Git Markdown 知识库归档引擎
+│   ├── schema.sql              # SQLite 关系型数据库表结构（含评测成绩单与训练曲线列）
+│   ├── db.py                   # SQLite 数据访问层、闭环飞轮事务与 JSON 快照无损导出/恢复
+│   ├── seed_data.py            # 四大赛道 34 节点路线图、13 篇报告 6 维拆解、单卡实验曲线与成绩单种子
+│   ├── tutorials.py            # 100% 全覆盖公式级中文精讲与允许源码行号走读引擎
+│   ├── exporter.py             # SQLite -> Git Markdown 知识库 + db_snapshot.json 归档引擎
 │   └── server.py               # 多线程 RESTful API + 静态资源服务器（Python 3.6+ 零外部依赖）
 ├── frontend/
 │   ├── index.html              # 交互式闭环研究工作台单页界面（零外部 CDN 依赖，内网秒开）
 │   ├── styles.css              # 高对比研究型深色主题样式
-│   └── app.js                  # 五大功能模块交互逻辑与横向对比矩阵
+│   └── app.js                  # 六大功能模块、分屏精讲、纯 SVG 曲线看板与横向对比矩阵
+├── starter-kit/                # H20 / 昆仑芯 P800 按需借卡五件套（预训练/后训练/评测/流式压测）
 ├── data/
-│   └── pretrain_hub.db         # SQLite 持久化数据库文件（首次启动自动创建并初始化种子数据）
-├── knowledge-vault/            # 一键从数据库导出的结构化 Markdown 知识沉淀目录（可直接 Git 提交推送）
+│   └── pretrain_hub.db         # SQLite 持久化数据库（若新环境为空自动从 db_snapshot.json 无损恢复）
+├── knowledge-vault/            # 一键导出的结构化 Markdown 知识库 + db_snapshot.json 全量备份
 └── tests/
-    └── test_closed_loop.py     # 端到端闭环自动化测试脚本
+    └── test_closed_loop.py     # 11 项全生命周期端到端自动化验证脚本
 ```
 
-## 二、五大核心模块与闭环流转机制
+## 二、六大核心模块与闭环流转机制
 
-1. **闭环总览仪表盘 (`00`)**
-   - 实时聚合 SQLite 中五大环节的数据指标、四阶段完成率、五大核心支柱（`Architecture` / `Data` / `Optimization` / `Infra` / `Mid-training`）掌握度以及闭环审计日志流（`loop_events`）。
-2. **四阶段系统打底路线图 (`01`)**
-   - 预置 **Stanford CS336**、**FineWeb**、**The Smol Training Playbook**、**The Ultra-Scale Playbook**、`llm.c`/`torchtitan` 等 13 个结构化通关节点，支持状态切换、掌握度评分与复盘笔记持久化。
+1. **四赛道全景总览与专注死磕作战台 (`00`)**
+   - 统揽 `① 预训练 & Mid-train`、`② 后训练 & RL`、`③ 评测 · 推理 · 沙箱`、`④ 高阶选修` 四大赛道完成率、领域掌握度与闭环审计日志流，点击任意赛道自动进入单赛道无干扰死磕作战台。
+2. **打底路线图与分屏中文精讲 (`01`)**
+   - 34 个通关节点 100% 配备**「📖 开始学习 / 源码精讲」**分屏阅读器：左侧公式级中文推导与自检清单，右侧实时联动行号走读 `starter-kit` 真实源码。
 3. **前沿技术报告 6 维精读与横向对比矩阵 (`02`)**
-   - 强制将每份报告拆解为统一 6 个维度：**架构创新 / 数据工程 / 优化器与低精度稳定性 / 分布式系统与 MFU / Mid-training 与后训练衔接 / 小规模复现启发**。
-   - 预置 **DeepSeek-V3→V4**、**AI2 OLMo 2/3**、**Qwen3/3.5**、**Gemma 4 & Gemini 4 Model Card**、**GPT-6.3 Astra & Claude Fable 5.2 / Opus 5.5 System Card 反向解读**，支持勾选任意多个模型一键生成**横向对比矩阵**。
-4. **高信噪比前沿追踪管道 (`03`)**
-   - 针对 `arXiv`、`MLSys/顶会`、`技术博客` 与 `闭源 System Card` 建立分拣池，支持一键**「晋升为 6 维精读卡片」**或**「转化为小规模消融实验计划」**，打通“看到论文 → 拆解实验”的闭环。
-5. **炼丹消融实验室 & 预训练算力显存推演器 (`04`)**
-   - 内置基于 CS336 与 Ultra-Scale Playbook 的 **`6·N_active·D` 算力、ZeRO-0/1/2/3 单卡显存账本与 Chinchilla/过训练区间推演器**（支持 Dense 与 MoE、BF16 与 FP8、AdamW 与 Muon），推演结果可一键保存为数据库实验计划，并记录真实 `Val Loss`、`MFU` 与 `Loss Spike 踩坑复盘`。
-6. **Git Markdown 归档导出 (`knowledge-vault/`)**
-   - 点击侧边栏**「导出 Markdown 知识库 (Git)」**（或调用 `POST /api/export`），系统自动将 SQLite 中的路线图、6 维横向对比大表、单篇精读报告、实验踩坑日志导出为标准 Markdown 文档，随时执行 `git add / commit / push` 同步到 GitHub。
+   - 预置 13 篇前沿模型报告 6 维拆解，支持勾选任意多篇一键生成横向对比矩阵。
+4. **高信噪比前沿追踪与 Badcase 回流管道 (`03`)**
+   - 支持论文信号与评测 Badcase 一键晋升为 6 维精读卡片或下一轮消融实验计划。
+5. **单卡实验室、双模显存推演器与 SVG 训练曲线看板 (`04`)**
+   - 内置**预训练 + 后训练 GRPO 双模算力显存推演器**，以及零外部依赖的**纯 SVG 多指标训练动态曲线看板**（自动诊断 `Loss Spike` 梯度爆炸与 RL `Entropy Collapse` 熵坍缩，支持粘贴导入 `metrics.jsonl`）。
+6. **测评成绩单、演进对比榜与流式压测联动 (`05`)**
+   - 对比 `Base → SFT → GRPO` 各阶段在 `Val Loss/BPC`、`GSM8K/MATH Pass@1`、`HumanEval`、`IFEval`、`13-gram 污染率` 与 `tok/s` 的演进增益，支持一键将错题转化为回流信号。
+7. **Git Markdown 归档 + JSON 无损双向快照 (`knowledge-vault/`)**
+   - 导出 Markdown 知识库时自动同步生成 `knowledge-vault/db_snapshot.json`，侧边栏支持一键下载 JSON 备份或从快照无损恢复全部学习进度、实验曲线与评测成绩单。
 
 ## 三、启动与测试方式
 

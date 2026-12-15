@@ -739,9 +739,14 @@ def run_pytorch_training(args):
             matched = [it for it in items if it.get("exp_code") == args.exp_code]
             if matched:
                 exp_id = matched[0]["id"]
+                curve_pts = []
+                if os.path.isfile(metrics_path):
+                    with open(metrics_path, "r", encoding="utf-8") as mf:
+                        curve_pts = [json.loads(ln) for ln in mf if ln.strip()][-120:]
                 update_body = json.dumps({
                     "val_loss": summary["best_val_loss"],
                     "achieved_mfu": summary["achieved_mfu"],
+                    "metrics_json": json.dumps(curve_pts),
                     "status": "completed" if not preempt_requested["flag"] else "running",
                 }).encode("utf-8")
                 req = Request(

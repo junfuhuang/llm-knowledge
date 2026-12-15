@@ -55,7 +55,7 @@ class PretrainDatabase(object):
         return conn
 
     def _migrate_existing_tables(self, conn):
-        """Non-destructively add `track` column to existing v1 tables before creating v2 indexes."""
+        """Non-destructively add new columns to existing SQLite tables before running DDL."""
         for tbl in ("roadmap_items", "tech_reports", "experiments", "signal_inbox"):
             exists = conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (tbl,)
@@ -66,6 +66,10 @@ class PretrainDatabase(object):
             if "track" not in cols:
                 conn.execute(
                     "ALTER TABLE %s ADD COLUMN track TEXT NOT NULL DEFAULT 'pretrain'" % tbl
+                )
+            if tbl == "experiments" and "metrics_json" not in cols:
+                conn.execute(
+                    "ALTER TABLE experiments ADD COLUMN metrics_json TEXT NOT NULL DEFAULT ''"
                 )
 
     def init_schema(self):
@@ -625,6 +629,63 @@ class PretrainDatabase(object):
             finally:
                 conn.close()
 
+    # ---------------- 6. Full JSON Snapshot Export & 100% Lossless Restore ----------------
+    def dump_snapshot(self):
+        conn = self.connect()
+        try:
+            return {
+                "snapshot_version": 2,
+                "exported_at": now_iso(),
+                "roadmap_items": conn.execute("SELECT * FROM roadmap_items ORDER BY id ASC").fetchall(),
+                "tech_reports": conn.execute("SELECT * FROM tech_reports ORDER BY id ASC").fetchall(),
+                "experiments": conn.execute("SELECT * FROM experiments ORDER BY id ASC").fetchall(),
+                "signal_inbox": conn.execute("SELECT * FROM signal_inbox ORDER BY id ASC").fetchall(),
+                "eval_scorecards": conn.execute("SELECT * FROM eval_scorecards ORDER BY id ASC").fetchall(),
+            }
+        finally:
+            conn.close()
+
+    def _insert_rows_generic(self, conn, table_name, rows):
+        if not rows:
+            return
+        valid_cols = [c["name"] for c in conn.execute("PRAGMA table_info(%s)" % table_name).fetchall()]
+        for row in rows:
+            cols = [c for c in valid_cols if c in row]
+            placeholders = ", ".join(["?"] * len(cols))
+            sql = "INSERT INTO %s (%s) VALUES (%s)" % (table_name, ", ".join(cols), placeholders)
+            conn.execute(sql, tuple(row[c] for c in cols))
+
+    def restore_snapshot(self, snap):
+        if not isinstance(snap, dict) or "roadmap_items" not in snap:
+            raise ValueError("Invalid snapshot JSON format")
+        with _DB_LOCK:
+            conn = self.connect()
+            try:
+                conn.execute("PRAGMA foreign_keys = OFF;")
+                for tbl in ("eval_scorecards", "signal_inbox", "experiments", "tech_reports", "roadmap_items"):
+                    conn.execute("DELETE FROM %s" % tbl)
+
+                for tbl in ("roadmap_items", "tech_reports", "experiments", "signal_inbox", "eval_scorecards"):
+                    self._insert_rows_generic(conn, tbl, snap.get(tbl, []))
+
+                conn.execute("PRAGMA foreign_keys = ON;")
+                self.log_event(
+                    conn,
+                    "snapshot_restored",
+                    "system",
+                    len(snap.get("roadmap_items", [])),
+                    "已从 JSON 全量快照 100%% 无损恢复数据库（路线 %d 项 / 报告 %d 篇 / 实验 %d 组 / 成绩单 %d 份）" % (
+                        len(snap.get("roadmap_items", [])),
+                        len(snap.get("tech_reports", [])),
+                        len(snap.get("experiments", [])),
+                        len(snap.get("eval_scorecards", [])),
+                    ),
+                )
+                conn.commit()
+                return self.get_dashboard()
+            finally:
+                conn.close()
+
     def update_signal(self, sig_id, payload):
         ts = now_iso()
         with _DB_LOCK:
@@ -658,6 +719,63 @@ class PretrainDatabase(object):
                 )
                 conn.commit()
                 return conn.execute("SELECT * FROM signal_inbox WHERE id = ?", (sig_id,)).fetchone()
+            finally:
+                conn.close()
+
+    # ---------------- 6. Full JSON Snapshot Export & 100% Lossless Restore ----------------
+    def dump_snapshot(self):
+        conn = self.connect()
+        try:
+            return {
+                "snapshot_version": 2,
+                "exported_at": now_iso(),
+                "roadmap_items": conn.execute("SELECT * FROM roadmap_items ORDER BY id ASC").fetchall(),
+                "tech_reports": conn.execute("SELECT * FROM tech_reports ORDER BY id ASC").fetchall(),
+                "experiments": conn.execute("SELECT * FROM experiments ORDER BY id ASC").fetchall(),
+                "signal_inbox": conn.execute("SELECT * FROM signal_inbox ORDER BY id ASC").fetchall(),
+                "eval_scorecards": conn.execute("SELECT * FROM eval_scorecards ORDER BY id ASC").fetchall(),
+            }
+        finally:
+            conn.close()
+
+    def _insert_rows_generic(self, conn, table_name, rows):
+        if not rows:
+            return
+        valid_cols = [c["name"] for c in conn.execute("PRAGMA table_info(%s)" % table_name).fetchall()]
+        for row in rows:
+            cols = [c for c in valid_cols if c in row]
+            placeholders = ", ".join(["?"] * len(cols))
+            sql = "INSERT INTO %s (%s) VALUES (%s)" % (table_name, ", ".join(cols), placeholders)
+            conn.execute(sql, tuple(row[c] for c in cols))
+
+    def restore_snapshot(self, snap):
+        if not isinstance(snap, dict) or "roadmap_items" not in snap:
+            raise ValueError("Invalid snapshot JSON format")
+        with _DB_LOCK:
+            conn = self.connect()
+            try:
+                conn.execute("PRAGMA foreign_keys = OFF;")
+                for tbl in ("eval_scorecards", "signal_inbox", "experiments", "tech_reports", "roadmap_items"):
+                    conn.execute("DELETE FROM %s" % tbl)
+
+                for tbl in ("roadmap_items", "tech_reports", "experiments", "signal_inbox", "eval_scorecards"):
+                    self._insert_rows_generic(conn, tbl, snap.get(tbl, []))
+
+                conn.execute("PRAGMA foreign_keys = ON;")
+                self.log_event(
+                    conn,
+                    "snapshot_restored",
+                    "system",
+                    len(snap.get("roadmap_items", [])),
+                    "已从 JSON 全量快照 100%% 无损恢复数据库（路线 %d 项 / 报告 %d 篇 / 实验 %d 组 / 成绩单 %d 份）" % (
+                        len(snap.get("roadmap_items", [])),
+                        len(snap.get("tech_reports", [])),
+                        len(snap.get("experiments", [])),
+                        len(snap.get("eval_scorecards", [])),
+                    ),
+                )
+                conn.commit()
+                return self.get_dashboard()
             finally:
                 conn.close()
 
@@ -847,9 +965,9 @@ class PretrainDatabase(object):
                         tokens_b, architecture_spec, optimizer_spec, precision_spec,
                         parallel_spec, hardware_spec, est_flops, est_vram_gb,
                         val_loss, achieved_mfu, status, pitfall_postmortem, conclusion,
-                        related_report_id, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
+                        metrics_json, related_report_id, created_at, updated_at
+                    ) VALUES (%s)
+                    """ % ", ".join(["?"] * 24),
                     (
                         trk,
                         exp_code,
@@ -871,6 +989,7 @@ class PretrainDatabase(object):
                         payload.get("status", "planned"),
                         payload.get("pitfall_postmortem", ""),
                         payload.get("conclusion", ""),
+                        payload.get("metrics_json", ""),
                         payload.get("related_report_id"),
                         ts,
                         ts,
@@ -904,7 +1023,7 @@ class PretrainDatabase(object):
                         tokens_b = ?, architecture_spec = ?, optimizer_spec = ?, precision_spec = ?,
                         parallel_spec = ?, hardware_spec = ?, est_flops = ?, est_vram_gb = ?,
                         val_loss = ?, achieved_mfu = ?, status = ?, pitfall_postmortem = ?,
-                        conclusion = ?, related_report_id = ?, updated_at = ?
+                        conclusion = ?, metrics_json = ?, related_report_id = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
@@ -927,6 +1046,7 @@ class PretrainDatabase(object):
                         new_status,
                         payload.get("pitfall_postmortem", existing["pitfall_postmortem"]),
                         payload.get("conclusion", existing["conclusion"]),
+                        payload.get("metrics_json", existing.get("metrics_json", "")),
                         payload.get("related_report_id", existing["related_report_id"]),
                         ts,
                         exp_id,
@@ -1128,5 +1248,62 @@ class PretrainDatabase(object):
                 )
                 conn.commit()
                 return conn.execute("SELECT * FROM signal_inbox WHERE id = ?", (sig_id,)).fetchone()
+            finally:
+                conn.close()
+
+    # ---------------- 6. Full JSON Snapshot Export & 100% Lossless Restore ----------------
+    def dump_snapshot(self):
+        conn = self.connect()
+        try:
+            return {
+                "snapshot_version": 2,
+                "exported_at": now_iso(),
+                "roadmap_items": conn.execute("SELECT * FROM roadmap_items ORDER BY id ASC").fetchall(),
+                "tech_reports": conn.execute("SELECT * FROM tech_reports ORDER BY id ASC").fetchall(),
+                "experiments": conn.execute("SELECT * FROM experiments ORDER BY id ASC").fetchall(),
+                "signal_inbox": conn.execute("SELECT * FROM signal_inbox ORDER BY id ASC").fetchall(),
+                "eval_scorecards": conn.execute("SELECT * FROM eval_scorecards ORDER BY id ASC").fetchall(),
+            }
+        finally:
+            conn.close()
+
+    def _insert_rows_generic(self, conn, table_name, rows):
+        if not rows:
+            return
+        valid_cols = [c["name"] for c in conn.execute("PRAGMA table_info(%s)" % table_name).fetchall()]
+        for row in rows:
+            cols = [c for c in valid_cols if c in row]
+            placeholders = ", ".join(["?"] * len(cols))
+            sql = "INSERT INTO %s (%s) VALUES (%s)" % (table_name, ", ".join(cols), placeholders)
+            conn.execute(sql, tuple(row[c] for c in cols))
+
+    def restore_snapshot(self, snap):
+        if not isinstance(snap, dict) or "roadmap_items" not in snap:
+            raise ValueError("Invalid snapshot JSON format")
+        with _DB_LOCK:
+            conn = self.connect()
+            try:
+                conn.execute("PRAGMA foreign_keys = OFF;")
+                for tbl in ("eval_scorecards", "signal_inbox", "experiments", "tech_reports", "roadmap_items"):
+                    conn.execute("DELETE FROM %s" % tbl)
+
+                for tbl in ("roadmap_items", "tech_reports", "experiments", "signal_inbox", "eval_scorecards"):
+                    self._insert_rows_generic(conn, tbl, snap.get(tbl, []))
+
+                conn.execute("PRAGMA foreign_keys = ON;")
+                self.log_event(
+                    conn,
+                    "snapshot_restored",
+                    "system",
+                    len(snap.get("roadmap_items", [])),
+                    "已从 JSON 全量快照 100%% 无损恢复数据库（路线 %d 项 / 报告 %d 篇 / 实验 %d 组 / 成绩单 %d 份）" % (
+                        len(snap.get("roadmap_items", [])),
+                        len(snap.get("tech_reports", [])),
+                        len(snap.get("experiments", [])),
+                        len(snap.get("eval_scorecards", [])),
+                    ),
+                )
+                conn.commit()
+                return self.get_dashboard()
             finally:
                 conn.close()

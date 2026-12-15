@@ -5,6 +5,7 @@ Exports all 3 tracks (Pre-training, Post-training & RL, Eval & Inference Systems
 into clean, structured Markdown files ready for `git commit && git push`.
 """
 
+import json
 import os
 import re
 from backend.db import BASE_DIR, TRACK_LABELS, now_iso
@@ -279,6 +280,12 @@ def export_knowledge_vault(db, vault_dir=None):
     with open(ev_path, "w", encoding="utf-8") as f:
         f.write("\n".join(ev_lines) + "\n")
     written_files.append(ev_path)
+
+    # 7. Lossless Bidirectional JSON Snapshot (db_snapshot.json) for cross-machine Git clone recovery
+    snap_path = os.path.join(target_dir, "db_snapshot.json")
+    with open(snap_path, "w", encoding="utf-8") as sf:
+        json.dump(db.dump_snapshot(), sf, ensure_ascii=False, indent=2)
+    written_files.append(snap_path)
 
     conn = db.connect()
     try:

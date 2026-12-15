@@ -1018,7 +1018,10 @@
         "</div>" +
         '<h4 style="font-size:15px;color:#fff">' + esc(exp.title) + "</h4>" +
         "</div>" +
-        '<div style="display:flex;gap:6px">' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">' +
+          '<button class="btn btn-sm ' + (exp.metrics_json ? "btn-success" : "btn-ghost") + ' js-exp-curve" data-id="' + exp.id + '">' +
+            (exp.metrics_json ? "训练曲线 📈" : "导入曲线 📈") +
+          "</button>" +
           '<button class="btn btn-sm js-exp-edit" data-id="' + exp.id + '">编辑/复盘</button>' +
           '<button class="btn btn-sm btn-danger js-exp-del" data-id="' + exp.id + '">删除</button>' +
         "</div>" +
@@ -1037,6 +1040,13 @@
         "</div>"
       );
     }).join("");
+
+    container.querySelectorAll(".js-exp-curve").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const exp = state.experiments.find(function (e) { return e.id === Number(btn.dataset.id); });
+        if (exp) openCurveModal(exp);
+      });
+    });
 
     container.querySelectorAll(".js-exp-edit").forEach(function (btn) {
       btn.addEventListener("click", function () {
@@ -1132,8 +1142,154 @@
 
   async function exportVault() {
     const res = await api("/api/export", { method: "POST" });
-    toast("全栈知识库导出成功！共更新 " + res.file_count + " 个 Markdown 文件至 knowledge-vault/");
+    toast("全栈导出成功！已同步生成 Markdown 知识库与 db_snapshot.json (" + res.file_count + " 个文件)");
     refreshDashboard();
+  }
+
+  async function downloadSnapshotFile() {
+    const snap = await api("/api/snapshot");
+    const blob = new Blob([JSON.stringify(snap, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "llm-full-loop-snapshot-" + new Date().toISOString().slice(0, 10) + ".json";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast("已下载全量 JSON 数据库备份快照");
+  }
+
+  async function restoreFromVaultSnapshot() {
+    if (!confirm("将从 knowledge-vault/db_snapshot.json 恢复全量学习进度、笔记、实验曲线与成绩单，确认执行？")) return;
+    await api("/api/snapshot/restore", { method: "POST", body: JSON.stringify({}) });
+    toast("已从 db_snapshot.json 100% 无损恢复数据库！");
+    reloadActiveTab();
+  }
+
+  /* ---------------- Pure-SVG Training Dynamics Curve Viewer ---------------- */
+  function buildSvgChart(points, xKey, yKey, color, label) {
+    const valid = points.filter(function (p) { return typeof p[yKey] === "number" && !isNaN(p[yKey]); });
+    if (valid.length < 2) {
+      return '<div class="lesson-sec muted-text">指标 `' + esc(yKey) + '` 数据点不足 2 个，暂无折线。</div>';
+    }
+    const W = 440, H = 185, padL = 46, padR = 16, padT = 18, padB = 28;
+    const xs = valid.map(function (p, i) { return typeof p[xKey] === "number" ? p[xKey] : (i + 1); });
+    const ys = valid.map(function (p) { return p[yKey]; });
+    const minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
+    let minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+    if (maxY === minY) { maxY += 1; minY -= 1; }
+    const spanX = Math.max(1e-6, maxX - minX);
+    const spanY = maxY - minY;
+
+    const mapX = function (v) { return padL + ((v - minX) / spanX) * (W - padL - padR); };
+    const mapY = function (v) { return H - padB - ((v - minY) / spanY) * (H - padT - padB); };
+
+    const polyPts = valid.map(function (p, i) {
+      return mapX(xs[i]).toFixed(1) + "," + mapY(ys[i]).toFixed(1);
+    }).join(" ");
+
+    const circles = valid.map(function (p, i) {
+      return '<circle cx="' + mapX(xs[i]).toFixed(1) + '" cy="' + mapY(ys[i]).toFixed(1) +
+        '" r="3.4" fill="' + color + '"><title>step ' + xs[i] + ": " + ys[i] + "</title></circle>";
+    }).join("");
+
+    const midY = (minY + maxY) / 2.0;
+    return (
+      '<div class="lesson-sec" style="padding:10px 12px">' +
+        '<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:4px">' +
+          '<strong style="color:' + color + '">' + esc(label) + " (" + esc(yKey) + ")</strong>" +
+          '<span class="muted-text">起点 ' + ys[0] + " → 终点 " + ys[ys.length - 1] + " (峰值 " + maxY + ")</span>" +
+        "</div>" +
+        '<svg viewBox="0 0 ' + W + " " + H + '" style="width:100%;height:auto;background:#080d1a;border-radius:6px;border:1px solid var(--border)">' +
+          '<line x1="' + padL + '" y1="' + padT + '" x2="' + (W - padR) + '" y2="' + padT + '" stroke="#1e2b4a" stroke-dasharray="3,3" />' +
+          '<line x1="' + padL + '" y1="' + ((padT + H - padB) / 2) + '" x2="' + (W - padR) + '" y2="' + ((padT + H - padB) / 2) + '" stroke="#1e2b4a" stroke-dasharray="3,3" />' +
+          '<line x1="' + padL + '" y1="' + (H - padB) + '" x2="' + (W - padR) + '" y2="' + (H - padB) + '" stroke="#2c3e6b" />' +
+          '<text x="' + (padL - 5) + '" y="' + (padT + 4) + '" fill="#7f93c2" font-size="10" text-anchor="end">' + maxY.toFixed(2) + "</text>" +
+          '<text x="' + (padL - 5) + '" y="' + (((padT + H - padB) / 2) + 4) + '" fill="#7f93c2" font-size="10" text-anchor="end">' + midY.toFixed(2) + "</text>" +
+          '<text x="' + (padL - 5) + '" y="' + (H - padB + 3) + '" fill="#7f93c2" font-size="10" text-anchor="end">' + minY.toFixed(2) + "</text>" +
+          '<text x="' + padL + '" y="' + (H - 8) + '" fill="#7f93c2" font-size="10">step ' + minX + "</text>" +
+          '<text x="' + (W - padR) + '" y="' + (H - 8) + '" fill="#7f93c2" font-size="10" text-anchor="end">step ' + maxX + "</text>" +
+          '<polyline fill="none" stroke="' + color + '" stroke-width="2.3" points="' + polyPts + '" />' +
+          circles +
+        "</svg>" +
+      "</div>"
+    );
+  }
+
+  function parseMetricsInput(rawText) {
+    const trimmed = (rawText || "").trim();
+    if (!trimmed) return [];
+    if (trimmed.startswith ? trimmed.startswith("[") : trimmed[0] === "[") {
+      return JSON.parse(trimmed);
+    }
+    return trimmed.split(/\r?\n/).filter(function (ln) { return ln.trim(); }).map(function (ln) {
+      return JSON.parse(ln);
+    });
+  }
+
+  function openCurveModal(exp) {
+    let pts = [];
+    try {
+      pts = exp.metrics_json ? parseMetricsInput(exp.metrics_json) : [];
+    } catch (_e) {
+      pts = [];
+    }
+
+    const metricDefs = [
+      { key: "train_loss", label: "训练损失 Train Loss", color: "#4f8cff" },
+      { key: "max_attn_logit", label: "注意力最大 Logit (Spike前兆)", color: "#f87171" },
+      { key: "grad_norm", label: "梯度范数 Grad Norm", color: "#f5b041" },
+      { key: "mfu_pct", label: "算力利用率 MFU (%)", color: "#2dd4a7" },
+      { key: "reward", label: "GRPO 可验证平均奖励", color: "#2dd4a7" },
+      { key: "exact_acc", label: "推理精确准确率 (%)", color: "#4f8cff" },
+      { key: "entropy", label: "策略分布熵 Policy Entropy", color: "#a78bfa" },
+      { key: "avg_len", label: "思维链平均生成长度", color: "#f5b041" },
+    ];
+
+    const available = metricDefs.filter(function (m) {
+      return pts.some(function (p) { return typeof p[m.key] === "number"; });
+    });
+
+    // Automatic anomaly diagnosis
+    let diagnosisHtml = "";
+    const maxLogitPeak = Math.max.apply(null, [0].concat(pts.map(function (p) { return p.max_attn_logit || 0; })));
+    const minEntropy = Math.min.apply(null, [99].concat(pts.filter(function (p) { return typeof p.entropy === "number"; }).map(function (p) { return p.entropy; })));
+    if (maxLogitPeak > 85) {
+      diagnosisHtml = '<div class="pitfall-box"><strong>自动曲线诊断：</strong>检测到 `max_attn_logit` 峰值高达 <b>' + maxLogitPeak + "</b> (>85 危险线) 并引发同步 `grad_norm` 与 `train_loss` 尖峰！开启 `--qk-norm` 后即可压回 <25 安全区间。</div>";
+    } else if (minEntropy < 0.12) {
+      diagnosisHtml = '<div class="pitfall-box"><strong>自动曲线诊断：</strong>检测到策略熵 `entropy` 跌至 <b>' + minEntropy + "</b> (<0.12)，存在探索停止风险，建议调高 DAPO `--eps-high` 至 0.28！</div>";
+    } else if (available.length) {
+      diagnosisHtml = '<div class="conclusion-box"><strong>自动曲线诊断：</strong>各监控指标（梯度范数 / 注意力 Logit / 策略熵）均处于健康收敛通道，未见数值发散或熵坍塌。</div>';
+    }
+
+    const chartsGrid = available.length
+      ? ('<div class="grid-2col">' + available.map(function (m) {
+          return buildSvgChart(pts, "step", m.key, m.color, m.label);
+        }).join("") + "</div>")
+      : '<div class="lesson-sec muted-text">当前实验尚未导入曲线点。借卡跑完 `pretrain.py` 或 `posttrain_grpo.py` 后会自动回传，你也可以在下方直接粘贴 `metrics.jsonl` 内容！</div>';
+
+    const jsonlPreview = pts.map(function (p) { return JSON.stringify(p); }).join("\n");
+
+    openModal(
+      "训练动态多指标折线看板 · " + exp.exp_code,
+      diagnosisHtml +
+      chartsGrid +
+      '<label>导入 / 编辑 `metrics.jsonl`（每行一个 JSON 步记录，保存即可实时重绘曲线）' +
+        '<textarea name="raw_metrics" class="input-textarea" style="font-family:monospace;font-size:12px;min-height:96px" placeholder=\'{"step": 100, "train_loss": 4.2, "grad_norm": 0.9, "max_attn_logit": 16.5}\'>' +
+          esc(jsonlPreview) +
+        "</textarea>" +
+      "</label>",
+      async function (formData) {
+        const parsed = parseMetricsInput(formData.raw_metrics);
+        await api("/api/experiments/" + exp.id + "/metrics", {
+          method: "POST",
+          body: JSON.stringify({ records: parsed }),
+        });
+        toast("训练曲线数据已保存 (" + parsed.length + " 个采样步)！");
+        await loadExperiments();
+      }
+    );
   }
 
   /* ---------------- 5. Model Evaluation Scorecards & Badcase Flywheel ---------------- */
@@ -1487,6 +1643,8 @@
     });
 
     document.getElementById("btnExportVault").addEventListener("click", exportVault);
+    document.getElementById("btnDownloadSnap").addEventListener("click", downloadSnapshotFile);
+    document.getElementById("btnRestoreSnap").addEventListener("click", restoreFromVaultSnapshot);
     document.getElementById("modalCloseBtn").addEventListener("click", closeModal);
     document.getElementById("readerCloseBtn").addEventListener("click", closeReader);
 
