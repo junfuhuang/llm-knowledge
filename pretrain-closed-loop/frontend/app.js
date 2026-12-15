@@ -1566,8 +1566,22 @@
       )
       : "";
 
+    function renderLessonMarkdown(raw) {
+      if (!raw) return "";
+      const parts = String(raw).split(/```[a-zA-Z0-9_-]*\n?/);
+      return parts.map(function (chunk, idx) {
+        if (idx % 2 === 1) {
+          return '<pre class="cmd-pre" style="margin:8px 0;font-size:12px;line-height:1.45">' + esc(chunk.replace(/\n$/, "")) + "</pre>";
+        }
+        return esc(chunk)
+          .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+          .replace(/`([^`]+)`/g, '<code style="background:rgba(79,140,255,0.14);padding:1px 5px;border-radius:4px;font-family:monospace;color:#9ec5ff">$1</code>')
+          .replace(/\n/g, "<br>");
+      }).join("");
+    }
+
     const secsHtml = (tut.sections || []).map(function (s) {
-      return '<div class="lesson-sec"><h4>' + esc(s.heading) + "</h4><p>" + esc(s.body) + "</p></div>";
+      return '<div class="lesson-sec"><h4>' + esc(s.heading) + '</h4><div style="font-size:13.2px;line-height:1.72;color:var(--text-sub)">' + renderLessonMarkdown(s.body) + "</div></div>";
     }).join("");
 
     const checksHtml = (tut.self_checks || []).map(function (q) {

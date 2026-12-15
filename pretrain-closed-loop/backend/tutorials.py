@@ -18,6 +18,7 @@ ALLOWED_SOURCE_FILES = {
     "bench_serving.py": os.path.join(STARTER_DIR, "bench_serving.py"),
     "dist_parallel_lab.py": os.path.join(STARTER_DIR, "dist_parallel_lab.py"),
     "starter-README.md": os.path.join(STARTER_DIR, "README.md"),
+    "lecture-01.md": os.path.join(BASE_DIR, "knowledge-vault", "lectures", "01-pretrain-full-story.md"),
 }
 
 
@@ -31,9 +32,13 @@ def read_source_slice(file_key, start_line=1, end_line=9999):
     s = max(1, int(start_line))
     e = min(total, int(end_line))
     sliced = [{"num": idx, "text": all_lines[idx - 1]} for idx in range(s, e + 1)]
+    rel_map = {
+        "starter-README.md": "starter-kit/README.md",
+        "lecture-01.md": "knowledge-vault/lectures/01-pretrain-full-story.md",
+    }
     return {
         "file": file_key,
-        "rel_path": "starter-kit/" + ("README.md" if file_key == "starter-README.md" else file_key),
+        "rel_path": rel_map.get(file_key, "starter-kit/" + file_key),
         "start_line": s,
         "end_line": e,
         "total_lines": total,
@@ -56,28 +61,66 @@ def build_roadmap_tutorial(item):
     if "单卡破冰" in title or "30M" in title:
         ext_links.append({"label": "Stanford CS336 课程主页 ↗", "url": "https://stanford-cs336.github.io/"})
         return {
-            "lesson_title": "预训练第 1 课：从零打通单卡 30M 预训练全链路（二进制分片 → 梯度累积 → MFU → 原子断点续训）",
-            "overview": "死磕核心第一战：亲手把『原始文本压成 uint16 二进制流 → mmap 切出 (x, y) 错位预测对 → 梯度累积等效大 Batch → 手算实测 MFU → 借卡防回收零丢失续训』完整跑通。",
+            "lesson_title": "预训练第 1 课（故事全讲版）：一本书是如何变成大模型记忆的？——单卡预训练七幕全链路",
+            "overview": "假设你面前是一块脑子一片空白的 GPU 芯片和几千亿字的网页与代码，怎么把知识塞进芯片权重里？整套预训练工程其实是一场环环相扣的『七幕接力赛』——我们顺着数据从硬盘流进显卡的方向娓娓道来。",
             "sections": [
                 {
-                    "heading": "一、自回归预训练的数据真相：错位一位的 uint16 连续字节流",
+                    "heading": "第一幕：造字典与配食谱——为什么大模型没有生僻字？词表从 3 万扩到 15 万图什么？",
                     "body": (
-                        "• 把所有文档用分词器编码并拼接成一维无结构的 `uint16` 数组写入 `train.bin`（每 Token 仅 2 字节，3 亿 Token 约 600MB）。\n"
-                        "• 每次取长度为 `T + 1` 的窗口：`x = chunk[:-1]` 为输入，`y = chunk[1:]` 即每个位置要预测的下一个词。\n"
-                        "• 初始健全性校验：随机初始化时每个词预测概率约 `1/V`，第 0 步初始交叉熵 Loss 必须约等于 `ln(V)`（50304 词表为 `10.82`，384 演示词表为 `5.95`）！"
+                        "显卡只认识数字编号，所以开训前的**第 0 步**必须由工程师先定死一本终生不改的新华字典——**分词器（`Tokenizer`，即词典与切词程序）**及词表大小 `vocab_size`，切完文章得到的数字串才叫 `Token IDs`。\n\n"
+                        "• **什么叫『训练分词器』？** 它不用 GPU、不用神经网络，纯粹是在 CPU 上做『数词频拼积木』的贪心统计（**Byte-Level BPE**）：起跑线只有 UTF-8 的 **256 个基础单字节（`0..255`）**——所以哪怕遇到甲骨文或 Emoji，顶多退回拆成 3~4 个单字节拼出来，**永远不存在生僻字不认识的问题**！接着统计几十 GB 语料里谁最常紧挨出现（`'人'+'工' -> 256('人工')`，`'人工'+'智能' -> 258('人工智能')`），循环合并直到凑满设定的词表上限（若直接复用 Qwen3/GPT-2 现成词典，则跳过此步直接查表切词）。\n"
+                        "• **7000 种语言怎么喂？共用一套词典吗？** 现代食谱遵循极陡二八定律：**英文 (~50%) + 中文 (~25%) + 编程语言代码与数学 (~20%)** 占了九成以上（重仓代码是因为严密的代码结构能大幅提升模型的中文长链条逻辑推理能力！）。所有语种与代码底层都是 UTF-8 字节，因此 **100% 共用同一套 BPE 词典**，仅在合并前用**预分词正则**禁止词与标点乱粘，并强制把多位数 `2026` 拆成单个数字 `2,0,2,6` 方便学算术。\n"
+                        "• **词表从 3.2 万扩到 15 万图什么？为什么不开到 40 亿？** 图的是**压缩率**！同样一句『人工智能正在改变世界』，英文主导的 3.2 万小词表没有中文词组，碎成 **14 个 Token**；15 万大词表给高频中文词组和代码连续空格留足了专座，只切 **4 个 Token**——吐字速度直接快 3 倍、同窗口多塞 3 倍长文章、训练步数省一半！但词表也不能无脑开到几千万，因为进门 `Embedding` 和出门 `LM Head` 矩阵大小是 `[vocab_size, hidden_dim]`，开太大会撑爆显存并稀释 Softmax 梯度，**10 万～25 万**正是工业界黄金甜点区。"
                     ),
                 },
                 {
-                    "heading": "二、单卡炼丹两大工程支柱：BF16 混合精度 + 梯度累积",
+                    "heading": "第二幕：藏书阁的暴力美学——为什么绝不用 MySQL，而是裸露的 uint16 / uint32 二进制格子？",
                     "body": (
-                        "• 大模型训练需要单步吃够数万~数十万 Tokens 梯度才稳定。单张卡通过 `for micro_idx in range(grad_accum): (loss / grad_accum).backward()` 把梯度累加在 `.grad` 缓冲上，攒够再调一次 `optimizer.step()`，数学上与多卡大 Batch 完全等价！\n"
-                        "• H20 / P800 拥有 96GB 超大显存：拿到卡优先把 `micro_batch` 翻倍开大、减小 `grad_accum`，减少 Kernel 启动开销以拉高 MFU。"
+                        "洗干净的万亿 Token 绝不会放进 MySQL 数据库！因为数据库擅长按索引随机查某一行（`WHERE id=9527`），SQL 解析、B+ 树寻址与锁开销极大，CPU 跑满也喂不饱 1 张 GPU 的零头；预训练只需要像消防水枪一样按顺序每秒把几 GB 数据灌进显卡，因此**上卡前 100% 压成扁平连续二进制文件 `.bin`**（仅离线清洗阶段用 `Parquet / JSONL.zst`）。\n\n"
+                        "• **`uint16` 与 `uint32` 的 65536 分水岭**：词表 `< 65536` 时（GPT-2 `50257`、Llama-2 `32000` 及本课演示），每个词用 **2 字节 `uint16`** 存储，直接省一半硬盘与带宽；现代多语言模型词表突破 `65536`（如 Qwen3 `151,936`）则统一用 **4 字节 `uint32`**（上限 42.9 亿永不溢出；Megatron-LM 预处理源码正是读取 `len(tokenizer)` 自动在 `uint16/uint32` 间切换）。\n"
+                        "• **亲手扒开 `train.bin` 的 12 个真实字节**：假设 `<eos>=0, 今=10, 天=258, 好=500, Hi=1000`，把两篇短文『今天好』和『Hi』首尾紧挨拼成 `[10, 258, 500, 0, 1000, 0]`，硬盘上的 `train.bin` 没有任何表头、括号或换行，精确只有 **12 字节**（小端序）：\n"
+                        "```text\n"
+                        "硬盘字节位置:  00 01 | 02 03 | 04 05 | 06 07 | 08 09 | 10 11\n"
+                        "真实十六进制:  0A 00 | 02 01 | F4 01 | 00 00 | E8 03 | 00 00\n"
+                        "还原十进制ID:    10  |  258  |  500  |   0   | 1000  |   0\n"
+                        "对应原始文字:   \"今\" |  \"天\"  |  \"好\" | <eos> | \"Hi\"  | <eos>\n"
+                        "```"
                     ),
                 },
                 {
-                    "heading": "三、按需借卡防丢进度：原子替换 `os.replace` + 精确数据游标 `data_cursor`",
+                    "heading": "第三幕：翻书、出题与防串戏——mmap 取景框、(x, y) 错位预测与 6×6 文档内遮罩",
                     "body": (
-                        "看右侧 `pretrain.py` L565：先写 `.pt.tmp` 再 `os.replace` 覆盖 `ckpt_latest.pt`，并拦截集群回收 `SIGTERM` 信号。存档同时记录精确的 `train_loader.cursor`，下次借卡加 `--resume auto` 秒级无缝续训。"
+                        "对照右屏第 1 个标签 `L139–186`，看数据如何走过**三级接力**并防串戏：\n"
+                        "1. **硬盘 → `mmap` 页缓存 → PCIe 进显存**：`L156` `mmap.mmap` 给几百 GB 的 `.bin` 架上滑动取景框，走到哪操作系统才映射哪几 KB（零内存压力）；`L173` 转成 `int64`（PyTorch GPU 查表算子硬性要求 64 位下标）；`L180` `.to(device)` 顺着主板 PCIe 总线推进 GPU HBM3 显存，此后运算全在卡内闭环。\n"
+                        "2. **错位一位同时考 T 道题（`L160, L174-175`）**：取 `T+1` 个词 `[今, 天, 天, 气, 好]`，`x = t[:-1]` 为输入，`y = t[1:]` 为右移一位的答案，一次矩阵乘 **4 个位置同时并行考 4 道预测题**，榨干每个 Token！\n"
+                        "3. **两篇无关文章拼在一个窗口里怎么既零浪费又不串戏？** 连续拼接省去了 `<pad>` 空白符算力浪费；为防止后一篇『红烧肉』回头看到前一篇『量子』，现代框架传入与 Transformer 掩码注意力同源的**文档内遮罩（Intra-Document Mask）**，在 `<eos>` 处一刀切成互不干扰的小下三角（`✕` 填 `-∞` 权重归零，FlashAttention 甚至直接跳过左下角全零块不计算）：\n"
+                        "```text\n"
+                        "当前词 \\ 允许回头看谁:   量   子  <eos> | 红   烧   肉\n"
+                        "1. 量                 [ ✓   ✕    ✕   | ✕   ✕   ✕ ]\n"
+                        "2. 子                 [ ✓   ✓    ✕   | ✕   ✕   ✕ ]\n"
+                        "3. <eos>              [ ✓   ✓    ✓   | ✕   ✕   ✕ ]\n"
+                        "----------------------+--------------+------------\n"
+                        "4. 红 (记忆彻底清零!)  [ ✕   ✕    ✕   | ✓   ✕   ✕ ]  <-- 绝不串戏看到\"量子\"！\n"
+                        "5. 烧                 [ ✕   ✕    ✕   | ✓   ✓   ✕ ]\n"
+                        "6. 肉                 [ ✕   ✕    ✕   | ✓   ✓   ✓ ]\n"
+                        "```"
+                    ),
+                },
+                {
+                    "heading": "第四幕 & 第五幕：开机验钞机 ln(V)、BF16 指数秘密与梯度累积记账铁律（右屏第 2 标签 L620-666）",
+                    "body": (
+                        "• **开机第 1 秒必盯验钞机 `ln(V)`**：刚随机初始化的模型对 $V$ 个词均匀瞎猜（概率 $1/V$），第 0 步交叉熵 Loss **必须约等于 $\\ln(V)$**（词表 50304 为 `10.82`，词表 151936 为 `11.93`，演示词表 384 为 `5.95`）。若偏离太远或第 1 步跌到 `0.01`，说明初始化炸了或掩码漏了偷看到答案！\n"
+                        "• **为什么首选 `BF16` 而非 `FP16`？** 同样 16 位省一半显存，老 `FP16` 指数仅 5 位（超过 `65504` 就溢出变 `NaN`，必须挂 `GradScaler`）；而现代 `BF16` 保留了和 `FP32` 完全相同的 **8 位宽指数**，数值范围极宽，天生免缩放器防溢出！\n"
+                        "• **梯度累积与梯度裁剪（`L642-665`）**：单卡分 `grad_accum` 小批算，`.backward()` 会把梯度用 `+=` 累加在账本上暂不改权重。**生死铁律：`L647` 必须先写 `loss = loss / grad_accum`**（漏除就等于把学习率偷偷放大 `grad_accum` 倍当场训炸！）；最后在 `L660` 用 `clip_grad_norm_(..., 1.0)` 给全局梯度总长限速防脏数据猛踹方向盘，再调 `L665` `optimizer.step()` 正式改一次权重。"
+                    ),
+                },
+                {
+                    "heading": "第六幕 & 第七幕：6ND 算力出勤率 MFU 与借卡防回收双护盾（右屏第 2 标签 L565-587, L673）",
+                    "body": (
+                        "• **`6ND` 里神奇的 `6` 从哪来？（`L673`）** 1 个参数吃 1 个 Token：前向做 1 次乘加（`2 FLOPs`）+ 反向传误差给上一层（`2 FLOPs`）+ 反向算自身权重梯度（`2 FLOPs`）= **固定 `6 FLOPs`**！拿到 96GB H20/P800 后，把 `micro_batch` 开大、减小 `grad_accum`，即可减少小核启动空隙，把 MFU 拉上 **45%~50%+**。\n"
+                        "• **卡被回收了凭什么还能保存状态？靠两道互补防线**：\n"
+                        "  1. **应对 95% 集群正常回收（`L586` 拦截 `SIGTERM` 30 秒退房通知）**：公司 K8s/Slurm 到期或抢占容器时，会先发 `SIGTERM` 信号并留 **15~30 秒宽限期**（此时 GPU 仍完全可用！），超时才 `kill -9`。`L586` 接住信号后花 0.2 秒算完当前步，立刻花 1 秒把显存家当落盘再体面退出，实现零丢失！\n"
+                        "  2. **应对 5% 突发断电（定时存档 + `L578-579` `.tmp -> os.replace` 原子替换）**：真拔电源那一秒任何代码都跑不了，靠每 10 分钟定时存档兜底；且写盘时**先写进 `.pt.tmp`，写完整再调操作系统微秒级原子改名 `os.replace` 覆盖 `ckpt_latest.pt`**——哪怕写一半断电，坏的只是 `.tmp`，10 分钟前的完整旧档毫发无损！存档同时打包 `model + optimizer 动量 + step + data_cursor 翻书游标`，下次借卡 `--resume auto` 无缝续命。"
                     ),
                 },
             ],
@@ -89,12 +132,14 @@ def build_roadmap_tutorial(item):
                 "python3 pretrain.py --preset sgpu-30m --micro-batch 32 --grad-accum 2 --data-dir /cfs/bins/sgpu01 --out-dir /cfs/runs/sgpu01 --resume auto --exp-code SGPU-01 --compile"
             ),
             "self_checks": [
-                "自检 1：梯度累积里若忘了写 `loss / grad_accum`，等价于把哪个超参偷偷放大了 `grad_accum` 倍？（答：有效学习率 / 梯度步长，极易直接训炸）",
-                "自检 2：实测吞吐 380,000 tok/s、参数 28.8M，在 H20 (148 TF) 上 MFU 是多少？（答：6 × 28.8e6 × 3.8e5 / 148e12 ≈ 44.4%）",
+                "自检 1：若换成 Qwen3 的 151,936 大词表，`.bin` 改存 `uint32` 后，右屏第 1 标签 L152、L167、L169 分别怎么改？第 0 步初始 Loss 约等于多少？（答：`// 4`、`cursor * 4`、`array('I')`；初始 Loss ≈ ln(151936) ≈ 11.93）",
+                "自检 2：梯度累积里若忘了写 L647 的 `loss / grad_accum`，等价于把哪个超参偷偷放大了 `grad_accum` 倍？（答：有效学习率 / 梯度更新步长，极易几步内直接训成 NaN）",
+                "自检 3：实测吞吐 380,000 tok/s、参数 28.8M，在 H20 (148 TF) 上 MFU 是多少？为什么断点存档必须连同 `data_cursor` 和 `optimizer` 动量一起存？（答：6×28.8e6×3.8e5/148e12 ≈ 44.4%；漏存游标会从头重吃旧数据过拟合，漏存动量会在续训瞬间踹出 Loss 尖峰）",
             ],
             "code_tabs": [
                 {"label": "pretrain.py · 数据游标加载器 (L139-186)", "file": "pretrain.py", "start": 139, "end": 186},
                 {"label": "pretrain.py · 原子存档与训练主循环 (L563-695)", "file": "pretrain.py", "start": 563, "end": 695},
+                {"label": "完整故事讲义 Markdown 原文", "file": "lecture-01.md", "start": 1, "end": 999},
             ],
             "external_links": ext_links,
         }

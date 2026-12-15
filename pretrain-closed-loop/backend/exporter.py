@@ -89,6 +89,27 @@ def export_knowledge_vault(db, vault_dir=None):
             dashboard["signals"]["promoted"],
         ),
         "",
+    ])
+
+    lectures_dir = os.path.join(target_dir, "lectures")
+    lecture_links = []
+    if os.path.isdir(lectures_dir):
+        for fname in sorted(os.listdir(lectures_dir)):
+            if fname.endswith(".md"):
+                fpath = os.path.join(lectures_dir, fname)
+                title_line = fname
+                with open(fpath, "r", encoding="utf-8") as lf:
+                    for raw_ln in lf:
+                        if raw_ln.strip().startswith("# "):
+                            title_line = raw_ln.strip().lstrip("#").strip()
+                            break
+                lecture_links.append("- 📖 [%s](./lectures/%s)" % (title_line, fname))
+
+    index_lines.extend([
+        "## 导师故事化深度讲义系列 (`./lectures/`)",
+        "",
+    ] + (lecture_links if lecture_links else ["- *随学习进度逐讲沉淀中*"]) + [
+        "",
         "## 目录导航",
         "",
         "1. [全栈分赛道学习路线图（预训练 + 后训练 + 评测与推理）](./01-roadmap.md)",

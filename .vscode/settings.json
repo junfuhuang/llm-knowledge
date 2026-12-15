@@ -1,0 +1,12 @@
+{
+  "workbench.externalUriOpeners": {
+    "http://localhost:8080*": "simpleBrowser.open",
+    "http://127.0.0.1:8080*": "simpleBrowser.open"
+  },
+  "remote.portsAttributes": {
+    "8080": {
+      "label": "大模型全栈闭环工作台",
+      "onAutoForward": "openPreview"
+    }
+  }
+}
