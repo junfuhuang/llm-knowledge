@@ -96,7 +96,29 @@ CREATE TABLE IF NOT EXISTS signal_inbox (
     FOREIGN KEY (linked_exp_id) REFERENCES experiments(id) ON DELETE SET NULL
 );
 
--- 5. 闭环流转与复盘活动日志表 (Closed-Loop Activity & Sync Audit Log)
+-- 5. 模型训后多维测评成绩单与演进对比表 (Post-Training & Base Model Evaluation Scorecards)
+CREATE TABLE IF NOT EXISTS eval_scorecards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    model_name TEXT NOT NULL,
+    stage_tag TEXT NOT NULL DEFAULT 'Base-Pretrain', -- Base-Pretrain | Mid-Training | SFT | DPO | GRPO-RL
+    linked_exp_code TEXT DEFAULT '',
+    params_m REAL NOT NULL DEFAULT 124.0,
+    val_loss REAL DEFAULT NULL,
+    bpb REAL DEFAULT NULL,                      -- Bits-Per-Byte (跨词表公平无偏指标)
+    mc_acc_pct REAL DEFAULT NULL,               -- Base 选项对数似然准确率 (MMLU/HellaSwag 范式)
+    niah_acc_pct REAL DEFAULT NULL,             -- 长上下文大海捞针检索率
+    pass_at_1 REAL DEFAULT NULL,                -- 单次贪心/采样正确率 Pass@1 (%)
+    pass_at_k REAL DEFAULT NULL,                -- 多采样无偏潜力上限 Pass@8 (%)
+    maj_at_k REAL DEFAULT NULL,                 -- 多数投票自洽准确率 Maj@8 (%)
+    format_compliance_pct REAL DEFAULT NULL,    -- 指令/思维链格式遵循率 (%)
+    decontam_overlap_pct REAL DEFAULT 0.0,      -- 13-gram 训练语料污染重叠率 (%)
+    badcase_notes TEXT DEFAULT '',              -- 对齐税与典型错题抽样（可一键回流转化为新实验/信号）
+    eval_source TEXT DEFAULT 'manual',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+-- 6. 闭环流转与复盘活动日志表 (Closed-Loop Activity & Sync Audit Log)
 CREATE TABLE IF NOT EXISTS loop_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     event_type TEXT NOT NULL,

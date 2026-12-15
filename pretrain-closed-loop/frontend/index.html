@@ -43,6 +43,11 @@
           <span class="nav-text">炼丹/RL实验 & 推演器</span>
           <span class="nav-pill" id="badgeLab">0</span>
         </button>
+        <button class="nav-btn" data-tab="evals">
+          <span class="nav-index">05</span>
+          <span class="nav-text">测评成绩单 & 演进榜</span>
+          <span class="nav-pill" id="badgeEvals">0</span>
+        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -346,6 +351,32 @@
         </div>
 
         <div id="experimentsContainer" class="experiments-grid"></div>
+      </section>
+
+      <!-- Tab 5: Model Evaluation Scorecards & Evolution Leaderboard -->
+      <section class="tab-panel" id="panel-evals">
+        <div class="callout-banner">
+          <div>
+            <strong>训后多维打分与数据飞轮：</strong>Base 模型看 <strong>BPB（跨词表无偏压缩率）+ 选项对数似然 + 大海捞针</strong>；后训练模型看 <strong>Pass@1（单次命中）vs Pass@8（推理潜力上限）+ 格式遵循率 + 对齐税</strong>；所有测试必过 <strong>13-gram 去污染核查</strong>。发现的典型错题（Badcases）可一键回流驱动下一轮训练！
+          </div>
+          <div style="display:flex;gap:8px;flex-shrink:0">
+            <button class="btn btn-success" id="btnOpenEvalLesson">阅读 evaluate.py 精讲 & 源码 →</button>
+            <button class="btn btn-primary" id="btnNewEval">+ 录入测评成绩单</button>
+          </div>
+        </div>
+
+        <div class="filter-bar">
+          <div class="filter-group" id="evalStageFilters">
+            <button class="chip active" data-stage="">全阶段演进对比 (Base → Mid-train → SFT → GRPO)</button>
+            <button class="chip" data-stage="Base-Pretrain">Base 预训练基座</button>
+            <button class="chip" data-stage="Mid-Training">Mid-training 退火</button>
+            <button class="chip" data-stage="SFT">SFT 指令微调</button>
+            <button class="chip" data-stage="GRPO-RL">GRPO / RLVR 强化</button>
+          </div>
+        </div>
+
+        <div class="matrix-wrapper" id="evalTableWrapper"></div>
+        <div class="experiments-grid" id="evalCardsWrapper"></div>
       </section>
     </main>
   </div>

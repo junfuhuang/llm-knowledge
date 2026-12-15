@@ -16,6 +16,8 @@
     signals: [],
     signalStatus: "",
     experiments: [],
+    evaluations: [],
+    evalStageFilter: "",
     lastPreCalc: null,
     lastPostCalc: null,
   };
@@ -47,6 +49,10 @@
     lab: {
       title: "单卡 (H20 / P800) 实验账本 & 训推双模推演器",
       sub: "支持后训练 GRPO 采样耗时/KV显存推演 + 预训练 6ND 算力推演 + 踩坑复盘记录",
+    },
+    evals: {
+      title: "模型训后多维测评成绩单 & 跨阶段演进榜",
+      sub: "BPB 跨词表评估 · 选项对数似然 · 无偏 Pass@1 vs Pass@8 推理上限 · 13-gram 去污染体检 · 错题飞轮回流",
     },
   };
 
@@ -119,6 +125,7 @@
       else runPreCalculator();
       loadExperiments();
     }
+    if (tab === "evals") loadEvaluations();
   }
 
   /* ---------------- Dashboard ---------------- */
@@ -131,6 +138,9 @@
     document.getElementById("badgeReports").textContent = d.reports.total;
     document.getElementById("badgeSignals").textContent = d.signals.inbox;
     document.getElementById("badgeLab").textContent = d.experiments.total;
+    if (d.evaluations) {
+      document.getElementById("badgeEvals").textContent = d.evaluations.total;
+    }
 
     const trkEl = document.getElementById("tracksOverviewGrid");
     const focusDeskEl = document.getElementById("focusedTrackDesk");
@@ -272,15 +282,15 @@
         step: "Step 4 · 单卡实战",
         title: "H20/P800 实验账本",
         metric: d.experiments.total + " 组实验方案",
-        desc: "30M-85M 预训练消融 + 1.5B-8B GRPO/DPO",
+        desc: "30M-85M 预训练消融 + 1.5B-8B GRPO",
         tab: "lab",
       },
       {
-        step: "Step 5 · 资产回流",
-        title: "Git Markdown 知识库",
-        metric: "一键全栈导出",
-        desc: "生成 knowledge-vault/*.md 推送 GitHub",
-        action: "export",
+        step: "Step 5 · 训后打分",
+        title: "测评成绩单 & 错题飞轮",
+        metric: (d.evaluations ? d.evaluations.total : 0) + " 份成绩单",
+        desc: "BPB · 选项似然 · Pass@k · 去污染核查",
+        tab: "evals",
       },
     ];
 
@@ -1126,6 +1136,188 @@
     refreshDashboard();
   }
 
+  /* ---------------- 5. Model Evaluation Scorecards & Badcase Flywheel ---------------- */
+  async function loadEvaluations() {
+    const qs = state.evalStageFilter ? ("?stage_tag=" + encodeURIComponent(state.evalStageFilter)) : "";
+    const res = await api("/api/evaluations" + qs);
+    state.evaluations = res.items;
+    renderEvaluations();
+  }
+
+  function fmtMetric(v, suffix, digits) {
+    if (v === null || v === undefined || v === "") return '<span class="muted-text">-</span>';
+    const d = digits !== undefined ? digits : 1;
+    return Number(v).toFixed(d) + (suffix || "");
+  }
+
+  function renderEvaluations() {
+    const tblWrap = document.getElementById("evalTableWrapper");
+    const cardsWrap = document.getElementById("evalCardsWrapper");
+    if (!state.evaluations.length) {
+      tblWrap.innerHTML = '<div class="muted-text">当前筛选条件下暂无测评成绩单。</div>';
+      cardsWrap.innerHTML = "";
+      return;
+    }
+
+    const stageCls = {
+      "Base-Pretrain": "tag-blue",
+      "Mid-Training": "tag-purple",
+      "SFT": "tag-amber",
+      "DPO": "tag-amber",
+      "GRPO-RL": "tag-green",
+    };
+
+    const rowsHtml = state.evaluations.map(function (ev) {
+      const sCls = stageCls[ev.stage_tag] || "tag-blue";
+      const contam = Number(ev.decontam_overlap_pct || 0);
+      const contamBadge = contam <= 1.5
+        ? '<span class="tag tag-green">纯净 ' + contam.toFixed(1) + "%</span>"
+        : '<span class="tag tag-red">污染警告 ' + contam.toFixed(1) + "%</span>";
+      const p1 = ev.pass_at_1 !== null ? Number(ev.pass_at_1) : 0;
+      const pk = ev.pass_at_k !== null ? Number(ev.pass_at_k) : 0;
+      return (
+        "<tr>" +
+          "<td><strong>" + esc(ev.model_name) + "</strong><div class='muted-text'>" + ev.params_m + "M · 关联 " + esc(ev.linked_exp_code || "-") + "</div></td>" +
+          '<td><span class="tag ' + sCls + '">' + esc(ev.stage_tag) + "</span></td>" +
+          "<td><strong>" + fmtMetric(ev.bpb, "", 3) + "</strong><div class='muted-text'>Loss " + fmtMetric(ev.val_loss, "", 2) + "</div></td>" +
+          "<td>" + fmtMetric(ev.mc_acc_pct, "%", 1) + "</td>" +
+          "<td>" + fmtMetric(ev.niah_acc_pct, "%", 1) + "</td>" +
+          "<td style='min-width:170px'>" +
+            "<div><strong>Pass@1: " + fmtMetric(ev.pass_at_1, "%", 1) + "</strong> / <span style='color:var(--accent-green)'>Pass@8: " + fmtMetric(ev.pass_at_k, "%", 1) + "</span></div>" +
+            '<div class="vram-bar" style="height:7px;margin-top:4px">' +
+              '<div style="width:' + Math.min(100, Math.round(p1)) + '%;background:#4f8cff" title="Pass@1"></div>' +
+              '<div style="width:' + Math.max(0, Math.min(100 - Math.round(p1), Math.round(pk - p1))) + '%;background:rgba(45,212,167,0.55)" title="Pass@8 推理潜力空间"></div>' +
+            "</div>" +
+          "</td>" +
+          "<td>" + fmtMetric(ev.maj_at_k, "%", 1) + "</td>" +
+          "<td>" + fmtMetric(ev.format_compliance_pct, "%", 1) + "</td>" +
+          "<td>" + contamBadge + "</td>" +
+        "</tr>"
+      );
+    }).join("");
+
+    tblWrap.innerHTML =
+      '<div style="margin-bottom:10px;font-weight:700;color:#fff">跨阶段定量成绩对比表（蓝色条为单次命中 Pass@1，绿色延伸段为多采样潜力空间 Pass@8）</div>' +
+      '<table class="matrix-table">' +
+        "<thead><tr>" +
+          "<th>模型 Checkpoint</th><th>所处阶段</th><th>BPB (↓越低越强)</th><th>多选似然%</th><th>大海捞针%</th>" +
+          "<th>Pass@1 vs Pass@8 (↑)</th><th>Maj@8 投票</th><th>格式遵循%</th><th>13-gram 去污染</th>" +
+        "</tr></thead>" +
+        "<tbody>" + rowsHtml + "</tbody>" +
+      "</table>";
+
+    cardsWrap.innerHTML = state.evaluations.map(function (ev) {
+      const sCls = stageCls[ev.stage_tag] || "tag-blue";
+      return (
+        '<div class="exp-card">' +
+          '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">' +
+            "<div>" +
+              '<span class="tag ' + sCls + '">' + esc(ev.stage_tag) + '</span> ' +
+              '<span class="tag tag-purple">' + esc(ev.linked_exp_code || "独立测评") + "</span>" +
+              '<h4 style="color:#fff;margin-top:6px;font-size:15px">' + esc(ev.model_name) + "</h4>" +
+            "</div>" +
+            '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
+              '<button class="btn btn-sm btn-amber js-ev-flywheel" data-id="' + ev.id + '">错题回流至追踪池 →</button>' +
+              '<button class="btn btn-sm js-ev-edit" data-id="' + ev.id + '">编辑</button>' +
+              '<button class="btn btn-sm btn-danger js-ev-del" data-id="' + ev.id + '">删除</button>' +
+            "</div>" +
+          "</div>" +
+          '<div class="pitfall-box" style="margin-top:4px"><strong>对齐税观察 & 典型错题本 (Badcases)：</strong>' +
+            esc(ev.badcase_notes || "暂无错题记录，点击编辑可补充。") +
+          "</div>" +
+        "</div>"
+      );
+    }).join("");
+
+    cardsWrap.querySelectorAll(".js-ev-flywheel").forEach(function (btn) {
+      btn.addEventListener("click", async function () {
+        await api("/api/evaluations/" + Number(btn.dataset.id) + "/flywheel-signal", { method: "POST" });
+        toast("已将测评错题诊断回流至『03 · 追踪管道』，可一键转化为下一轮实验！");
+        refreshDashboard();
+        switchTab("signals");
+      });
+    });
+
+    cardsWrap.querySelectorAll(".js-ev-edit").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const ev = state.evaluations.find(function (x) { return x.id === Number(btn.dataset.id); });
+        if (ev) openEvalModal(ev);
+      });
+    });
+
+    cardsWrap.querySelectorAll(".js-ev-del").forEach(function (btn) {
+      btn.addEventListener("click", async function () {
+        if (!confirm("确认删除该测评成绩单？")) return;
+        await api("/api/evaluations/" + Number(btn.dataset.id), { method: "DELETE" });
+        toast("已删除测评成绩单");
+        loadEvaluations();
+        refreshDashboard();
+      });
+    });
+  }
+
+  function openEvalModal(ev) {
+    const isEdit = Boolean(ev && ev.id);
+    const d = ev || {
+      model_name: "",
+      stage_tag: "GRPO-RL",
+      linked_exp_code: "POST-01",
+      params_m: 1500,
+      val_loss: "",
+      bpb: "",
+      mc_acc_pct: "",
+      niah_acc_pct: "",
+      pass_at_1: "",
+      pass_at_k: "",
+      maj_at_k: "",
+      format_compliance_pct: "",
+      decontam_overlap_pct: 0.0,
+      badcase_notes: "",
+    };
+    const v = function (x) { return (x !== null && x !== undefined) ? esc(x) : ""; };
+
+    openModal(
+      isEdit ? "编辑模型测评成绩单" : "录入模型训后多维测评成绩单",
+      '<div class="form-row-3">' +
+        '<label>模型 / Checkpoint 名称 *<input type="text" name="model_name" class="input-text" required value="' + v(d.model_name) + '" placeholder="如 Qwen3-1.7B-GRPO-step200" /></label>' +
+        '<label>模型所处阶段<select name="stage_tag" class="input-select">' +
+          ["Base-Pretrain", "Mid-Training", "SFT", "DPO", "GRPO-RL"].map(function (s) {
+            return '<option value="' + s + '"' + (d.stage_tag === s ? " selected" : "") + ">" + s + "</option>";
+          }).join("") +
+        "</select></label>" +
+        '<label>关联实验编号<input type="text" name="linked_exp_code" class="input-text" value="' + v(d.linked_exp_code) + '" placeholder="如 SGPU-01 / POST-01" /></label>' +
+      "</div>" +
+      '<div class="form-row-4">' +
+        '<label>参数量 (M)<input type="number" step="0.1" name="params_m" class="input-text" value="' + v(d.params_m) + '" /></label>' +
+        '<label>Val Loss (nats)<input type="number" step="0.001" name="val_loss" class="input-text" value="' + v(d.val_loss) + '" /></label>' +
+        '<label>BPB (Bits/Byte ↓)<input type="number" step="0.001" name="bpb" class="input-text" value="' + v(d.bpb) + '" /></label>' +
+        '<label>13-gram 污染率 (%)<input type="number" step="0.1" name="decontam_overlap_pct" class="input-text" value="' + v(d.decontam_overlap_pct) + '" /></label>' +
+      "</div>" +
+      '<div class="form-row-3">' +
+        '<label>Base 多选对数似然准确率 (%)<input type="number" step="0.1" name="mc_acc_pct" class="input-text" value="' + v(d.mc_acc_pct) + '" /></label>' +
+        '<label>大海捞针长上下文检索 (%)<input type="number" step="0.1" name="niah_acc_pct" class="input-text" value="' + v(d.niah_acc_pct) + '" /></label>' +
+        '<label>指令/思维链格式遵循率 (%)<input type="number" step="0.1" name="format_compliance_pct" class="input-text" value="' + v(d.format_compliance_pct) + '" /></label>' +
+      "</div>" +
+      '<div class="form-row-3">' +
+        '<label>单次准确率 Pass@1 (%)<input type="number" step="0.1" name="pass_at_1" class="input-text" value="' + v(d.pass_at_1) + '" /></label>' +
+        '<label>潜力上限 Pass@8 (%)<input type="number" step="0.1" name="pass_at_k" class="input-text" value="' + v(d.pass_at_k) + '" /></label>' +
+        '<label>多数投票 Maj@8 (%)<input type="number" step="0.1" name="maj_at_k" class="input-text" value="' + v(d.maj_at_k) + '" /></label>' +
+      "</div>" +
+      '<label>对齐税观察 & 典型错题抽样 (Badcases)<textarea name="badcase_notes" class="input-textarea" placeholder="记录哪些题型还在出错、通用能力是否因微调退化...">' + v(d.badcase_notes) + "</textarea></label>",
+      async function (formData) {
+        if (isEdit) {
+          await api("/api/evaluations/" + d.id, { method: "PUT", body: JSON.stringify(formData) });
+          toast("测评成绩单已更新");
+        } else {
+          await api("/api/evaluations", { method: "POST", body: JSON.stringify(formData) });
+          toast("新测评成绩单已入榜");
+        }
+        loadEvaluations();
+        refreshDashboard();
+      }
+    );
+  }
+
   function openModal(title, innerHtml, onSubmit) {
     const backdrop = document.getElementById("modalBackdrop");
     const form = document.getElementById("modalForm");
@@ -1411,6 +1603,22 @@
     });
 
     document.getElementById("btnNewExperiment").addEventListener("click", function () { openExperimentModal(null); });
+
+    // Evaluations leaderboard events
+    document.querySelectorAll("#evalStageFilters .chip").forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        document.querySelectorAll("#evalStageFilters .chip").forEach(function (c) { c.classList.remove("active"); });
+        chip.classList.add("active");
+        state.evalStageFilter = chip.dataset.stage;
+        loadEvaluations();
+      });
+    });
+    document.getElementById("btnNewEval").addEventListener("click", function () { openEvalModal(null); });
+    document.getElementById("btnOpenEvalLesson").addEventListener("click", async function () {
+      const rm = await api("/api/roadmap?track=eval_infer");
+      const targetId = (rm.items && rm.items.length) ? rm.items[0].id : 1;
+      openStudyReader(targetId);
+    });
   }
 
   document.addEventListener("DOMContentLoaded", function () {

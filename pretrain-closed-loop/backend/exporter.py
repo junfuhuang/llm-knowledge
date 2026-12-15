@@ -35,6 +35,7 @@ def export_knowledge_vault(db, vault_dir=None):
     reports = db.list_reports()
     experiments = db.list_experiments()
     signals = db.list_signals()
+    evaluations = db.list_evaluations()
     exported_at = now_iso()
 
     written_files = []
@@ -93,7 +94,8 @@ def export_knowledge_vault(db, vault_dir=None):
         "2. [前沿技术报告 6 维横向对比矩阵](./02-comparison-matrix.md)",
         "3. [单卡 (H20/P800) 预训练、GRPO 后训练与评测实验日志](./03-experiments-logbook.md)",
         "4. [高信噪比前沿论文与信号追踪池](./04-signal-inbox.md)",
-        "5. 单篇技术报告精读卡片（`./reports/`）",
+        "5. [模型训后多维测评成绩单与跨阶段演进榜](./05-evaluation-leaderboard.md)",
+        "6. 单篇技术报告精读卡片（`./reports/`）",
         "",
     ])
     index_path = os.path.join(target_dir, "README.md")
@@ -247,6 +249,36 @@ def export_knowledge_vault(db, vault_dir=None):
     with open(sig_path, "w", encoding="utf-8") as f:
         f.write("\n".join(sig_lines))
     written_files.append(sig_path)
+
+    # 6. 05-evaluation-leaderboard.md
+    ev_lines = [
+        "# 模型训后多维测评成绩单与跨阶段演进对比榜",
+        "",
+        "| 模型 / Checkpoint | 阶段 | 关联实验 | BPB (↓) | 多选似然% | 大海捞针% | Pass@1 (↑) | Pass@8 (↑) | Maj@8 | 格式遵循% | 13-gram污染率 | 错题与对齐税诊断 |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+    ]
+    fmt_num = lambda v, suf="": ("%.2f%s" % (v, suf)) if v is not None else "-"
+    for ev in evaluations:
+        ev_lines.append(
+            "| **%s** | `%s` | `%s` | %s | %s | %s | %s | %s | %s | %s | %s | %s |" % (
+                _inline_cell(ev["model_name"]),
+                _inline_cell(ev["stage_tag"]),
+                _inline_cell(ev["linked_exp_code"] or "-"),
+                ("%.3f" % ev["bpb"]) if ev["bpb"] is not None else "-",
+                fmt_num(ev["mc_acc_pct"], "%"),
+                fmt_num(ev["niah_acc_pct"], "%"),
+                fmt_num(ev["pass_at_1"], "%"),
+                fmt_num(ev["pass_at_k"], "%"),
+                fmt_num(ev["maj_at_k"], "%"),
+                fmt_num(ev["format_compliance_pct"], "%"),
+                fmt_num(ev["decontam_overlap_pct"], "%"),
+                _inline_cell(ev["badcase_notes"]),
+            )
+        )
+    ev_path = os.path.join(target_dir, "05-evaluation-leaderboard.md")
+    with open(ev_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(ev_lines) + "\n")
+    written_files.append(ev_path)
 
     conn = db.connect()
     try:

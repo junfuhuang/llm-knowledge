@@ -132,17 +132,47 @@ def run_tests():
         code, src_res = http_json(base_url, "GET", "/api/source?file=pretrain.py&start=250&end=270")
         assert code == 200 and len(src_res["lines"]) == 21
 
-        # 7. Export Full-Lifecycle Knowledge Vault
-        vault_res = export_knowledge_vault(db, vault_dir=test_vault_dir)
-        assert vault_res["file_count"] >= 13
+        # 7. Evaluation Leaderboard & Badcase Flywheel Endpoints
+        code, evals_res = http_json(base_url, "GET", "/api/evaluations")
+        assert code == 200 and len(evals_res["items"]) == 4
 
-        # 7. Starter-kit Posttrain GRPO CLI Dry-Run Check
+        code, new_ev = http_json(
+            base_url, "POST", "/api/evaluations",
+            {
+                "model_name": "Test-Qwen3-1.7B-GRPO",
+                "stage_tag": "GRPO-RL",
+                "linked_exp_code": "POST-01",
+                "params_m": 1700,
+                "bpb": 0.88,
+                "pass_at_1": 71.5,
+                "pass_at_k": 83.0,
+                "decontam_overlap_pct": 0.1,
+                "badcase_notes": "多文件导入路径问题仍易报错",
+            },
+        )
+        assert code == 201
+        code, fly_res = http_json(base_url, "POST", "/api/evaluations/%d/flywheel-signal" % new_ev["id"], {})
+        assert code == 201 and "测评错题飞轮回流" in fly_res["signal"]["title"]
+
+        # 8. Export Full-Lifecycle Knowledge Vault
+        vault_res = export_knowledge_vault(db, vault_dir=test_vault_dir)
+        assert vault_res["file_count"] >= 14
+        assert os.path.isfile(os.path.join(test_vault_dir, "05-evaluation-leaderboard.md"))
+
+        # 9. Starter-kit Posttrain GRPO & Evaluation Suite CLI Checks
         grpo_script = os.path.join(PROJECT_ROOT, "starter-kit", "posttrain_grpo.py")
         out = subprocess.check_output(
             [sys.executable, grpo_script, "--dry-run-plan", "--base-params-b", "4.0"],
             universal_newlines=True,
         )
         assert "NVIDIA H20" in out and "昆仑芯 P800" in out
+
+        eval_script = os.path.join(PROJECT_ROOT, "starter-kit", "evaluate.py")
+        eval_out = subprocess.check_output(
+            [sys.executable, eval_script, "--mode", "demo-verify"],
+            universal_newlines=True,
+        )
+        assert "ALL EVALUATION & DECONTAMINATION CHECKS PASSED!" in eval_out
 
         server.shutdown()
         server.server_close()

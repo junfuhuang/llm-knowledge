@@ -319,6 +319,10 @@ def make_handler(db):
                     )
                     return self._send_json(200, {"items": items})
 
+                if path == "/api/evaluations":
+                    items = db.list_evaluations(stage_tag=qs.get("stage_tag", [None])[0])
+                    return self._send_json(200, {"items": items})
+
                 if path.startswith("/api/"):
                     return self._send_json(404, {"error": "Unknown API endpoint: %s" % path})
 
@@ -367,6 +371,18 @@ def make_handler(db):
                         return self._send_json(400, {"error": "title is required"})
                     return self._send_json(201, db.create_experiment(payload))
 
+                if path == "/api/evaluations":
+                    if not payload.get("model_name"):
+                        return self._send_json(400, {"error": "model_name is required"})
+                    return self._send_json(201, db.create_evaluation(payload))
+
+                m_fly = re.match(r"^/api/evaluations/(\d+)/flywheel-signal$", path)
+                if m_fly:
+                    sig = db.promote_badcase_to_signal(int(m_fly.group(1)))
+                    if not sig:
+                        return self._send_json(404, {"error": "Evaluation scorecard not found"})
+                    return self._send_json(201, {"signal": sig})
+
                 if path == "/api/calculator/estimate":
                     return self._send_json(200, compute_pretrain_estimate(payload))
 
@@ -412,6 +428,11 @@ def make_handler(db):
                     updated = db.update_experiment(int(m_exp.group(1)), payload)
                     return self._send_json(200, updated) if updated else self._send_json(404, {"error": "Not found"})
 
+                m_ev = re.match(r"^/api/evaluations/(\d+)$", path)
+                if m_ev:
+                    updated = db.update_evaluation(int(m_ev.group(1)), payload)
+                    return self._send_json(200, updated) if updated else self._send_json(404, {"error": "Not found"})
+
                 return self._send_json(404, {"error": "Unknown PUT endpoint: %s" % path})
             except Exception as exc:
                 traceback.print_exc()
@@ -439,6 +460,11 @@ def make_handler(db):
                 m_exp = re.match(r"^/api/experiments/(\d+)$", path)
                 if m_exp:
                     ok = db.delete_experiment(int(m_exp.group(1)))
+                    return self._send_json(200, {"deleted": ok})
+
+                m_ev = re.match(r"^/api/evaluations/(\d+)$", path)
+                if m_ev:
+                    ok = db.delete_evaluation(int(m_ev.group(1)))
                     return self._send_json(200, {"deleted": ok})
 
                 return self._send_json(404, {"error": "Unknown DELETE endpoint: %s" % path})

@@ -9,6 +9,9 @@
 3. `posttrain_grpo.py`：**从零手写后训练主程序（Assistant-Only SFT 冷启动 + GRPO / DAPO Clip-Higher 可验证强化学习）**：
    - 零黑盒纯 PyTorch 完整实现：**只对回答算 Loss 的冷启动 SFT → Group Rollout 组并发采样 → 客观规则奖励判分（格式 + 数值精确匹配） → 无 Critic 组内相对优势归一化 → DAPO Clip-Higher (`eps=[0.20, 0.28]`) 防策略熵崩 + Per-Token 无偏 KL 惩罚**；
    - 既支持**零下载内置字符级推理沙箱**（单卡 2 分钟见证推理正确率暴涨），也支持 `--mode hf-grpo --hf-model ...` 直接加载公司镜像内的 **Qwen3 / OLMo 基座**！
+4. `evaluate.py`：**零黑盒训后多维测评、无偏打分与 13-gram 数据去污染套件**：
+   - 完整实现：**跨词表公平指标 `BPB (Bits-Per-Byte)`**、**Base 模型选项对数似然打分（MMLU/HellaSwag 原理）**、**长上下文大海捞针（NIAH）**、**后训练 Codex 无偏 `Pass@1 / Pass@k / Maj@k`**、**13-gram 训练语料去污染扫描** 与 **双向盲评位置消偏**；
+   - 跑完测评可自动将成绩单推送至工作台 **`05 · 测评成绩单 & 演进榜`**！
 
 ---
 

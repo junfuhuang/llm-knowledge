@@ -996,6 +996,99 @@ FRONTIER_EXT_EXPERIMENTS = [
 ]
 
 
+EVAL_SCORECARDS_SEED = [
+    {
+        "model_name": "Mini-Qwen/Llama-1.5B (Stage-A Base)",
+        "stage_tag": "Base-Pretrain",
+        "linked_exp_code": "SGPU-01",
+        "params_m": 1500.0,
+        "val_loss": 2.28,
+        "bpb": 0.942,
+        "mc_acc_pct": 54.2,
+        "niah_acc_pct": 88.0,
+        "pass_at_1": 14.5,
+        "pass_at_k": 42.0,
+        "maj_at_k": 26.0,
+        "format_compliance_pct": 18.0,
+        "decontam_overlap_pct": 0.2,
+        "badcase_notes": "【关键洞察】Base 模型单次贪心 Pass@1 仅 14.5%（常不按格式收尾），但 Pass@8 高达 42.0%！说明解题知识已在预训练底座内，缺的是指令格式与推理路径激发。",
+        "eval_source": "seed-baseline",
+    },
+    {
+        "model_name": "Mini-Qwen/Llama-1.5B (Stage-B Mid-train 退火)",
+        "stage_tag": "Mid-Training",
+        "linked_exp_code": "SGPU-03",
+        "params_m": 1500.0,
+        "val_loss": 2.15,
+        "bpb": 0.889,
+        "mc_acc_pct": 58.6,
+        "niah_acc_pct": 96.5,
+        "pass_at_1": 24.0,
+        "pass_at_k": 56.5,
+        "maj_at_k": 38.0,
+        "format_compliance_pct": 31.0,
+        "decontam_overlap_pct": 0.3,
+        "badcase_notes": "WSD 最后 15% 退火注入高质量数学/代码与长文本后，BPB 显著下降且 Pass@8 上限从 42% 抬高到 56.5%（验证了 Pre-training for RL 的上限决定作用）。",
+        "eval_source": "seed-baseline",
+    },
+    {
+        "model_name": "Mini-Qwen/Llama-1.5B (Stage-C Cold-Start SFT)",
+        "stage_tag": "SFT",
+        "linked_exp_code": "POST-02",
+        "params_m": 1500.0,
+        "val_loss": 2.21,
+        "bpb": 0.913,
+        "mc_acc_pct": 57.9,
+        "niah_acc_pct": 95.0,
+        "pass_at_1": 43.5,
+        "pass_at_k": 58.0,
+        "maj_at_k": 49.5,
+        "format_compliance_pct": 95.5,
+        "decontam_overlap_pct": 0.4,
+        "badcase_notes": "【对齐税观察】精调 SFT 让格式遵循率飙至 95.5%、Pass@1 翻倍，但通用 BPB 轻微回升 0.024（轻微遗忘），且长题第 3 步运算易算错数字。",
+        "eval_source": "seed-baseline",
+    },
+    {
+        "model_name": "Mini-Qwen/Llama-1.5B (Stage-D GRPO + Clip-Higher)",
+        "stage_tag": "GRPO-RL",
+        "linked_exp_code": "POST-01",
+        "params_m": 1500.0,
+        "val_loss": 2.19,
+        "bpb": 0.905,
+        "mc_acc_pct": 59.1,
+        "niah_acc_pct": 96.0,
+        "pass_at_1": 67.8,
+        "pass_at_k": 78.5,
+        "maj_at_k": 73.2,
+        "format_compliance_pct": 99.1,
+        "decontam_overlap_pct": 0.4,
+        "badcase_notes": "【剩余 Badcase 待飞轮回流】算术与单函数代码题已极稳，但在涉及边界条件（空数组/负数溢出）的代码题上仍易漏判，下一轮需在沙箱判题器中增加边界测试样例。",
+        "eval_source": "seed-baseline",
+    },
+]
+
+
+def _insert_evals(conn, eval_list, ts):
+    for ev in eval_list:
+        conn.execute(
+            """
+            INSERT INTO eval_scorecards (
+                model_name, stage_tag, linked_exp_code, params_m,
+                val_loss, bpb, mc_acc_pct, niah_acc_pct,
+                pass_at_1, pass_at_k, maj_at_k, format_compliance_pct,
+                decontam_overlap_pct, badcase_notes, eval_source,
+                created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                ev["model_name"], ev["stage_tag"], ev["linked_exp_code"], ev["params_m"],
+                ev["val_loss"], ev["bpb"], ev["mc_acc_pct"], ev["niah_acc_pct"],
+                ev["pass_at_1"], ev["pass_at_k"], ev["maj_at_k"], ev["format_compliance_pct"],
+                ev["decontam_overlap_pct"], ev["badcase_notes"], ev["eval_source"], ts, ts,
+            ),
+        )
+
+
 def _insert_batch(conn, roadmap_list, reports_list, signals_list, exps_list, ts):
     for item in roadmap_list:
         conn.execute(
@@ -1082,6 +1175,7 @@ def seed_if_empty(db, force=False):
         conn = db.connect()
         try:
             if force:
+                conn.execute("DELETE FROM eval_scorecards")
                 conn.execute("DELETE FROM signal_inbox")
                 conn.execute("DELETE FROM experiments")
                 conn.execute("DELETE FROM tech_reports")
@@ -1096,6 +1190,7 @@ def seed_if_empty(db, force=False):
                 PRETRAIN_EXPERIMENTS + POSTTRAIN_AND_EVAL_EXPERIMENTS + FRONTIER_EXT_EXPERIMENTS,
                 ts,
             )
+            _insert_evals(conn, EVAL_SCORECARDS_SEED, ts)
             db.log_event(
                 conn,
                 "system_initialized",
@@ -1142,6 +1237,22 @@ def seed_if_empty(db, force=False):
                 "system",
                 4,
                 "全景地图铺齐：已补充第四赛道【高阶选修：原生多模态 · 芯片与Triton算子 · 记忆与Agentic RAG · 剪枝压缩】，前1-2月优先死磕主干赛道 ①②③！",
+            )
+            conn.commit()
+            upgraded = True
+        finally:
+            conn.close()
+
+    if not db.has_evaluations():
+        conn = db.connect()
+        try:
+            _insert_evals(conn, EVAL_SCORECARDS_SEED, ts)
+            db.log_event(
+                conn,
+                "eval_leaderboard_added",
+                "evaluation",
+                4,
+                "已启用训后多维测评成绩单与错题回流榜（覆盖 BPB、选项对数似然、Pass@1/Pass@8、Maj@8 与 13-gram 去污染核查）",
             )
             conn.commit()
             upgraded = True

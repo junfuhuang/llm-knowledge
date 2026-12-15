@@ -228,6 +228,16 @@ class PretrainDatabase(object):
                 trk_params,
             ).fetchone()
 
+            eval_counts = conn.execute(
+                """
+                SELECT
+                    COUNT(*) AS total,
+                    MAX(pass_at_1) AS best_pass1,
+                    MIN(bpb) AS best_bpb
+                FROM eval_scorecards
+                """
+            ).fetchone()
+
             next_exps = conn.execute(
                 """
                 SELECT id, track, exp_code, title, hardware_spec, est_vram_gb, status
@@ -275,6 +285,11 @@ class PretrainDatabase(object):
                     "running": exp_counts["running"] or 0,
                     "pitfalls": exp_counts["pitfalls"] or 0,
                     "planned": exp_counts["planned"] or 0,
+                },
+                "evaluations": {
+                    "total": eval_counts["total"] or 0,
+                    "best_pass1": eval_counts["best_pass1"],
+                    "best_bpb": eval_counts["best_bpb"],
                 },
                 "recent_events": recent_events,
             }
@@ -937,5 +952,181 @@ class PretrainDatabase(object):
                 cur = conn.execute("DELETE FROM experiments WHERE id = ?", (exp_id,))
                 conn.commit()
                 return cur.rowcount > 0
+            finally:
+                conn.close()
+
+    # ---------------- 5. Model Evaluation Scorecards & Badcase Flywheel ----------------
+    def has_evaluations(self):
+        conn = self.connect()
+        try:
+            row = conn.execute("SELECT COUNT(*) AS cnt FROM eval_scorecards").fetchone()
+            return (row["cnt"] or 0) > 0
+        finally:
+            conn.close()
+
+    def list_evaluations(self, stage_tag=None):
+        conn = self.connect()
+        try:
+            sql = "SELECT * FROM eval_scorecards WHERE 1=1"
+            params = []
+            if stage_tag:
+                sql += " AND stage_tag = ?"
+                params.append(stage_tag)
+            sql += " ORDER BY id ASC"
+            return conn.execute(sql, tuple(params)).fetchall()
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _opt_float(val):
+        if val in (None, ""):
+            return None
+        return float(val)
+
+    def create_evaluation(self, payload):
+        ts = now_iso()
+        with _DB_LOCK:
+            conn = self.connect()
+            try:
+                cur = conn.execute(
+                    """
+                    INSERT INTO eval_scorecards (
+                        model_name, stage_tag, linked_exp_code, params_m,
+                        val_loss, bpb, mc_acc_pct, niah_acc_pct,
+                        pass_at_1, pass_at_k, maj_at_k, format_compliance_pct,
+                        decontam_overlap_pct, badcase_notes, eval_source,
+                        created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        payload["model_name"].strip(),
+                        payload.get("stage_tag", "Base-Pretrain"),
+                        payload.get("linked_exp_code", "").strip(),
+                        float(payload.get("params_m", 124.0)),
+                        self._opt_float(payload.get("val_loss")),
+                        self._opt_float(payload.get("bpb")),
+                        self._opt_float(payload.get("mc_acc_pct")),
+                        self._opt_float(payload.get("niah_acc_pct")),
+                        self._opt_float(payload.get("pass_at_1")),
+                        self._opt_float(payload.get("pass_at_k")),
+                        self._opt_float(payload.get("maj_at_k")),
+                        self._opt_float(payload.get("format_compliance_pct")),
+                        float(payload.get("decontam_overlap_pct") or 0.0),
+                        payload.get("badcase_notes", ""),
+                        payload.get("eval_source", "manual"),
+                        ts,
+                        ts,
+                    ),
+                )
+                ev_id = cur.lastrowid
+                self.log_event(
+                    conn,
+                    "eval_logged",
+                    "evaluation",
+                    ev_id,
+                    "录入模型测评成绩单：%s [%s]" % (payload["model_name"], payload.get("stage_tag", "")),
+                )
+                conn.commit()
+                return conn.execute("SELECT * FROM eval_scorecards WHERE id = ?", (ev_id,)).fetchone()
+            finally:
+                conn.close()
+
+    def update_evaluation(self, eval_id, payload):
+        ts = now_iso()
+        with _DB_LOCK:
+            conn = self.connect()
+            try:
+                existing = conn.execute("SELECT * FROM eval_scorecards WHERE id = ?", (eval_id,)).fetchone()
+                if not existing:
+                    return None
+                conn.execute(
+                    """
+                    UPDATE eval_scorecards
+                    SET model_name = ?, stage_tag = ?, linked_exp_code = ?, params_m = ?,
+                        val_loss = ?, bpb = ?, mc_acc_pct = ?, niah_acc_pct = ?,
+                        pass_at_1 = ?, pass_at_k = ?, maj_at_k = ?, format_compliance_pct = ?,
+                        decontam_overlap_pct = ?, badcase_notes = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        payload.get("model_name", existing["model_name"]),
+                        payload.get("stage_tag", existing["stage_tag"]),
+                        payload.get("linked_exp_code", existing["linked_exp_code"]),
+                        float(payload.get("params_m", existing["params_m"])),
+                        self._opt_float(payload.get("val_loss", existing["val_loss"])),
+                        self._opt_float(payload.get("bpb", existing["bpb"])),
+                        self._opt_float(payload.get("mc_acc_pct", existing["mc_acc_pct"])),
+                        self._opt_float(payload.get("niah_acc_pct", existing["niah_acc_pct"])),
+                        self._opt_float(payload.get("pass_at_1", existing["pass_at_1"])),
+                        self._opt_float(payload.get("pass_at_k", existing["pass_at_k"])),
+                        self._opt_float(payload.get("maj_at_k", existing["maj_at_k"])),
+                        self._opt_float(payload.get("format_compliance_pct", existing["format_compliance_pct"])),
+                        float(payload.get("decontam_overlap_pct", existing["decontam_overlap_pct"]) or 0.0),
+                        payload.get("badcase_notes", existing["badcase_notes"]),
+                        ts,
+                        eval_id,
+                    ),
+                )
+                conn.commit()
+                return conn.execute("SELECT * FROM eval_scorecards WHERE id = ?", (eval_id,)).fetchone()
+            finally:
+                conn.close()
+
+    def delete_evaluation(self, eval_id):
+        with _DB_LOCK:
+            conn = self.connect()
+            try:
+                cur = conn.execute("DELETE FROM eval_scorecards WHERE id = ?", (eval_id,))
+                conn.commit()
+                return cur.rowcount > 0
+            finally:
+                conn.close()
+
+    def promote_badcase_to_signal(self, eval_id):
+        """
+        Data Flywheel Closed Loop:
+        Turn badcase/alignment-tax findings from an evaluation scorecard back into a tracking/iteration signal!
+        """
+        ts = now_iso()
+        with _DB_LOCK:
+            conn = self.connect()
+            try:
+                ev = conn.execute("SELECT * FROM eval_scorecards WHERE id = ?", (eval_id,)).fetchone()
+                if not ev:
+                    return None
+                trk = "pretrain" if ev["stage_tag"] in ("Base-Pretrain", "Mid-Training") else "posttrain"
+                note = ev["badcase_notes"] or "评测发现 Pass@1 与 Pass@8 仍有明显差距，需针对性补充退火/RL 数据"
+                cur = conn.execute(
+                    """
+                    INSERT INTO signal_inbox (
+                        track, title, source_type, source_org, topic_tag, url, published_date,
+                        signal_score, core_signal, triage_status, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        trk,
+                        "【测评错题飞轮回流】%s (%s) 专项迭代线索" % (ev["model_name"], ev["stage_tag"]),
+                        "Eval-Flywheel",
+                        "Local Eval Scorecard #%d" % eval_id,
+                        "Badcase-Flywheel",
+                        "",
+                        ts[:10],
+                        5,
+                        "来自测评成绩单 #%d (%s) 的问题诊断：%s" % (eval_id, ev["linked_exp_code"] or ev["stage_tag"], note),
+                        "inbox",
+                        ts,
+                        ts,
+                    ),
+                )
+                sig_id = cur.lastrowid
+                self.log_event(
+                    conn,
+                    "badcase_flywheel",
+                    "signal",
+                    sig_id,
+                    "数据飞轮闭环：模型《%s》的测评错题诊断已回流至追踪池 #%d 驱动下一轮迭代" % (ev["model_name"], sig_id),
+                )
+                conn.commit()
+                return conn.execute("SELECT * FROM signal_inbox WHERE id = ?", (sig_id,)).fetchone()
             finally:
                 conn.close()

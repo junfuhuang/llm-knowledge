@@ -15,6 +15,7 @@ ALLOWED_SOURCE_FILES = {
     "prepare_data.py": os.path.join(STARTER_DIR, "prepare_data.py"),
     "pretrain.py": os.path.join(STARTER_DIR, "pretrain.py"),
     "posttrain_grpo.py": os.path.join(STARTER_DIR, "posttrain_grpo.py"),
+    "evaluate.py": os.path.join(STARTER_DIR, "evaluate.py"),
     "starter-README.md": os.path.join(STARTER_DIR, "README.md"),
 }
 
@@ -293,7 +294,60 @@ def build_roadmap_tutorial(item):
             "external_links": ext_links,
         }
 
-    # 6. 通用结构化导读（覆盖分布式 5D 并行、Mid-training、评测与 vLLM 推理、第四赛道高阶选修）
+    # 6. 科学评测、BPB、Pass@k 与 13-gram 数据去污染专课
+    if "评测" in title or "去污染" in title or "Pass@k" in title or pillar == "Eval & Flywheel":
+        ext_links.extend([
+            {"label": "EleutherAI lm-evaluation-harness ↗", "url": "https://github.com/EleutherAI/lm-evaluation-harness"},
+            {"label": "LiveCodeBench 动态防污染基准 ↗", "url": "https://livecodebench.github.io/"},
+        ])
+        return {
+            "lesson_title": "训后科学打分专课：BPB 跨词表评估、Base 选项似然、无偏 Pass@k 与 13-gram 去污染",
+            "overview": (
+                "本节直接对应右侧 `starter-kit/evaluate.py` 完整源码！教你彻底分清『预训练基座怎么测』与『后训练推理模型怎么测』，"
+                "并用去污染和双向消偏把虚假跑分挡在门外。"
+            ),
+            "sections": [
+                {
+                    "heading": "一、预训练 Base 模型两大铁律：BPB 与选项对数似然（右侧 L49-59, L266-288）",
+                    "body": (
+                        "1. **为什么不能直接比 val_loss？** 词表越大的模型切出来的 Token 越少、单 Token 预测难度越高，因此表面 `val_loss` 更大！除以 `ln(2) × 每Token字节数` 换算成 **Bits-Per-Byte (BPB)** 才是绝对公平的压缩率指标。\n"
+                        "2. **Base 模型不会答题怎么办？** 不能靠正则抠生成文本，而是把 `题干 + 选项A/B/C/D` 拼起来分别算回答区间的条件对数概率均值，选概率最高的一项（这正是 MMLU / HellaSwag 的真实算法）。"
+                    ),
+                },
+                {
+                    "heading": "二、后训练推理模型金标准：无偏 Pass@1 vs Pass@k 与 Maj@k（右侧 L62-87）",
+                    "body": (
+                        "• 对每道题采样 $n$ 次（如 $n=8$）答对 $c$ 次，必须使用 Codex 无偏组合公式 $1 - \\binom{n-c}{k}/\\binom{n}{k}$ 计算 `Pass@k`。\n"
+                        "• **诊断意义**：如果 `Pass@1` 低（14%）但 `Pass@8` 高（42%），说明知识已在基座内，做 GRPO 强化学习必能大幅提分；如果 `Pass@16` 都很低，说明基座根本没见过该类知识，硬跑 RL 也没用，得回退做 Mid-training 补数据！"
+                    ),
+                },
+                {
+                    "heading": "三、13-gram 去污染体检与开放问答双向消偏（右侧 L103-147）",
+                    "body": (
+                        "• 训前/训后跑一次 13-gram 哈希交集扫描，确保测试集没有混入训练语料。\n"
+                        "• 用裁判模型做 A vs B 胜率对比时，必须测 `(A, B)` 和 `(B, A)` 两次，抵消大模型偏爱第一个回答的 Position Bias。"
+                    ),
+                },
+            ],
+            "commands": (
+                "cd /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit\n"
+                "# 1. 现在即可在 CPU 终端跑通四大核心测评与去污染算法自检：\n"
+                "python3 evaluate.py --mode demo-verify\n\n"
+                "# 2. 借卡训完模型后一键多维打分并自动推送至工作台『05 · 测评成绩单』：\n"
+                "python3 evaluate.py --mode eval-hf --hf-model /cfs/runs/qwen3_grpo --stage-tag GRPO-RL --exp-code POST-01"
+            ),
+            "self_checks": [
+                "自检 1：如果模型 A (val_loss=2.0, 2.5 bytes/tok) 与模型 B (val_loss=2.7, 3.8 bytes/tok) 对比，谁的真实语言建模能力更强？（答：B 的 BPB=1.025 < A 的 BPB=1.154，B 更强！）",
+                "自检 2：做完 SFT 后发现数学 Pass@1 涨了 25%，但通用语料 BPB 恶化了 0.15，这叫什么现象？（答：灾难性遗忘 / Alignment Tax 过高，通常因 SFT 学习率过大或数据过于窄域导致）",
+            ],
+            "code_tabs": [
+                {"label": "evaluate.py · BPB / 无偏Pass@k / 13-gram去污染 (L49-148)", "file": "evaluate.py", "start": 49, "end": 148},
+                {"label": "evaluate.py · Base似然 + NIAH + 推理打分与回写 (L250-355)", "file": "evaluate.py", "start": 250, "end": 355},
+            ],
+            "external_links": ext_links,
+        }
+
+    # 7. 通用结构化导读（覆盖分布式 5D 并行、Mid-training、vLLM 推理、第四赛道高阶选修）
     return {
         "lesson_title": "专题导读：" + title,
         "overview": "本节点属于【%s · %s】支柱。建议对照下方核心要点精读原版资料，并去『02 · 6 维技术报告矩阵』横向对比各家工业界实现，最后将结论沉淀进本节点笔记。" % (
