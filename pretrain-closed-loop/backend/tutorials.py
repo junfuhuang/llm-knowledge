@@ -245,6 +245,65 @@ def build_roadmap_tutorial(item):
             "external_links": ext_links,
         }
 
+    if "集合通信" in title or "NCCL" in title:
+        return {
+            "lesson_title": "多卡集合通信与排障专课：五大原语字节量手推 · Ring/Tree 拐点 · NVLink/RDMA 拓扑 · 重叠与 NCCL 死锁三板斧",
+            "overview": "大模型算法岗面试与集群炼丹分水岭：不仅要会算每步传多少字节，还要能一眼看懂 `nvidia-smi topo -m`、用梯度分桶把慢网 MFU 救回 49%，并在 3 分钟内定位 NCCL 死锁掉队卡。",
+            "sections": [
+                {
+                    "heading": "一、面试必手推：五大集合通信原语字节量公式 & Ring vs Tree 算法拐点",
+                    "body": (
+                        "设张量总字节数为 $M$（对于 BF16 参数/梯度，$M = 2\\Phi$），总卡数为 $N$：\n"
+                        "1. **`Reduce-Scatter`（归约并切分，每卡拿 $1/N$ 结果）**：每卡发/收字节量均为 $\\frac{N-1}{N}M \\approx M$。\n"
+                        "2. **`All-Gather`（从每卡 $1/N$ 拼回全量）**：每卡发/收字节量同样为 $\\frac{N-1}{N}M \\approx M$。\n"
+                        "3. **`All-Reduce`（全归约）= `1 次 Reduce-Scatter` + `1 次 All-Gather`**：通信量严格等于 $2\\frac{N-1}{N}M \\approx 2M$！\n"
+                        "   • **面试黄金推论**：为什么 **ZeRO-1 / ZeRO-2** 显存大降却**不增加一分钱额外通信**？因为 DDP 做 1 次 `All-Reduce`（$2M$），ZeRO-2 只是把它拆成反向时 1 次梯度 `Reduce-Scatter`（$M$）+ 更新后 1 次权重 `All-Gather`（$M$），总和仍是 **$2M$**！而 **ZeRO-3 / FSDP** 因为反向重算时还要额外 `All-Gather` 一次权重，变为 $3\\frac{N-1}{N}M \\approx 3M$（即 **1.5 倍 DDP 通信量**）！\n"
+                        "4. **MoE `All-to-All`（专家并行灵魂，右侧 L246-290）**：每个 Token 按 Top-$k$ 路由发往目标专家卡，算完再 `All-to-All` 发回源卡，每层 **2 次 `All-to-All`**，单次单卡跨卡字节量约为 $\\frac{N-1}{N} \\cdot B \\cdot S \\cdot H \\cdot k \\cdot 2\\text{B}$。\n"
+                        "5. **`Ring` vs `Double Binary Tree`（$\\alpha$-$\\beta$ 模型 $T = \\text{steps}\\cdot\\alpha + \\text{bytes}/\\text{BW}$）**：Ring 需 $2(N-1)$ 跳，大张量（几十 MB 梯度桶）带宽吃满 100%，但 64 卡以上小张量（如 TP 激活或 RL 标量）会被 $O(N)$ 启动延迟卡死；Tree 延迟仅 $2\\log_2 N$ 跳（64 卡快 **10 倍+**），NCCL 会按包大小自动在 Tree（小包）和 Ring（大包）间切换！"
+                    ),
+                },
+                {
+                    "heading": "二、一眼读懂 `nvidia-smi topo -m` 物理拓扑与跨机 `GPUDirect RDMA`（右侧 L652-708）",
+                    "body": (
+                        "• **单机内带宽鄙视链**：`NV12/NV18`（NVLink/NVSwitch 全互联，400–900 GB/s） $\\gg$ `PIX`（同 PCIe 交换机，~24 GB/s） $>$ `PHB/NODE`（同 CPU NUMA 域内） $\\gg$ **`SYS`（跨双路 CPU QPI/UPI 总线，带宽暴跌至 8–12 GB/s 且高抖动！）**。租用双路 4×4090 时若只用 2 卡，必看 `topo -m` 绑在同一 NUMA 的 `PIX` 卡对上！\n"
+                        "• **跨机器救命机制 `GPUDirect RDMA`（GDR）**：让 IB / RoCE 网卡通过 PCIe Switch **直接读写 GPU 显存**，完全绕过主机 CPU 内存拷贝。一旦机器漏装 `nvidia-peermem` 内核模块或网卡与 GPU 跨了 `SYS` NUMA，NCCL 会静默退化回 `GPU -> CPU 内存 -> 网卡`（日志出现 `NET/IB : GDR 0`），跨机多卡速度瞬间慢 **3–5 倍**！"
+                    ),
+                },
+                {
+                    "heading": "三、计算与通信重叠（Overlap）三大工程杀手锏（右侧 L583-650 时间线推演）",
+                    "body": (
+                        "1. **DDP / ZeRO-2 逆序梯度分桶（Gradient Bucketing，默认 `25 MB`）**：反向传播从最后一层算出梯度起，凑满一个 25MB 桶立刻在独立通信 CUDA Stream 启动异步 `All-Reduce/Reduce-Scatter`，与前面各层的反向矩阵乘并行！**注意两头陷阱**：桶设太小（如 0.2MB）会被上万次 NCCL 启动延迟拖垮到 17% MFU；桶设太大（整个模型 1 个桶）则必须等反向全算完才能传，彻底失去重叠！\n"
+                        "2. **FSDP 双流异步预取（Forward/Backward Prefetch）**：计算流正在算第 $l$ 层 GEMM 时，通信流提前异步 `All-Gather` 第 $l+1$ 层参数分片，算完立刻释放第 $l$ 层全量权重回 $1/N$ 分片。\n"
+                        "3. **MoE `All-to-All` 双微批流水（DeepSeek DualPipe 核心）**：把当前微批的跨机专家 `All-to-All` 通信完全藏在另一半微批的 Attention / MLP 矩阵计算底下。"
+                    ),
+                },
+                {
+                    "heading": "四、算法工程师必背：NCCL 死锁（Watchdog Timeout）与慢卡排障三板斧",
+                    "body": (
+                        "1. **第一板斧：开启 Flight Recorder 秒抓死锁真凶 Rank**：启动脚本加 `export TORCH_NCCL_TRACE_BUFFER_SIZE=2000 TORCH_NCCL_DUMP_ON_TIMEOUT=1`。超时崩溃时直接查哪个 Rank 少调了一次 Collective（最常见于 RL 采样空数据走了 `if len == 0: continue` 跳过了前向，其余卡在 FSDP `All-Gather` 无限死等！）。\n"
+                        "2. **第二板斧：消灭 PyTorch 显存整理引发的『假慢卡/超时』**：当某个 Rank 遇到超长样本触发 CUDA Caching Allocator 显存不足时，会阻塞调用同步 `cudaFree/cudaMalloc`，整条 NCCL 通信环全部陪等几十秒！必加 `export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`。\n"
+                        "3. **第三板斧：云容器租卡防 `/dev/shm` 崩溃**：多卡机内通信重度使用共享内存，Docker 忘记加 `--ipc=host` 或 `--shm-size=32g` 会直接报 `NCCL WARN Call to posix_fallocate failed / Bus error`。"
+                    ),
+                },
+            ],
+            "commands": (
+                "cd /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit\n"
+                "# 1) 运行 4 进程 Reduce-Scatter / All-Gather / Megatron-TP / MoE All-to-All 对拍 + 梯度分桶重叠 MFU 推演：\n"
+                "python3 dist_parallel_lab.py --mode cpu-sim-verify --params-m 1500\n\n"
+                "# 2) 运行硬件拓扑 (`nvidia-smi topo -m`) SYS 跨 NUMA 诊断、64卡 Ring vs Tree 延迟对比与 NCCL 排障医生：\n"
+                "python3 dist_parallel_lab.py --mode comm-doctor"
+            ),
+            "self_checks": [
+                "自检 1：BF16 混合精度下 7B 模型（参数字节 14GB），在 8 卡上跑 1 步 ZeRO-2 梯度+权重同步，每张卡总共发了多少 GB 数据？跑 FSDP (ZeRO-3) 呢？（答：ZeRO-2 为 2×(7/8)×14 = 24.5 GB，与 DDP 完全相同；FSDP 为 3×(7/8)×14 = 36.75 GB，正好是 1.5 倍！）",
+                "自检 2：强化学习或变长训练中，Rank 2 抽到空样本直接 `continue` 跳过了 `model(x)`，为什么在 DDP 下有时能混过去（直到 backward 才卡住），而在 FSDP (ZeRO-3) 下进入 `model(x)` 第一层就会立刻全体死锁？（答：因为 FSDP 在前向 `model(x)` 每层入口都要全体 Rank 集合做 `All-Gather` 拼权重，少一个 Rank 到场当场卡死！）",
+            ],
+            "code_tabs": [
+                {"label": "dist_parallel_lab.py · Ring RS/AG + TP + MoE All-to-All 手写实现 (L140-300)", "file": "dist_parallel_lab.py", "start": 140, "end": 300},
+                {"label": "dist_parallel_lab.py · 分桶重叠 MFU 模拟器与 NCCL 拓扑排障医生 (L583-710)", "file": "dist_parallel_lab.py", "start": 583, "end": 710},
+            ],
+            "external_links": ext_links,
+        }
+
     if "5D 并行" in title or "Ultra-Scale" in title:
         return {
             "lesson_title": "分布式系统精讲：一张图吃透 5D 并行（DP/ZeRO · TP · PP · CP · EP）与 ¥3 低成本多卡租用实战",

@@ -189,6 +189,12 @@ def run_tests():
         )
         assert "ALL MULTI-GPU PARALLELISM & COLLECTIVES CHECKS PASSED!" in dist_out
 
+        doc_out = subprocess.check_output(
+            [sys.executable, dist_script, "--mode", "comm-doctor"],
+            universal_newlines=True,
+        )
+        assert "ALL NCCL TOPOLOGY & COMMUNICATION DOCTOR CHECKS PASSED!" in doc_out
+
         code, post_rent_est = http_json(
             base_url, "POST", "/api/calculator/posttrain",
             {"algo": "GRPO", "tuning_mode": "LoRA", "model_params_b": 4.0, "hw_preset": "RENT_4X4090_FSDP"},

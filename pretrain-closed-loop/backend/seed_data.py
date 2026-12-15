@@ -132,6 +132,20 @@ PRETRAIN_ROADMAP = [
         "stage": 3,
         "stage_name": "预训练 · 阶段 3：超大规模分布式并行系统",
         "pillar": "Infra",
+        "title": "吃透多卡集合通信内核：五大原语字节量手推、Ring vs Tree、NVLink/RDMA 拓扑、计算通信重叠与 NCCL 死锁排障",
+        "resource_name": "NVIDIA NCCL Docs + PyTorch DDP Bucketing / FSDP Prefetch & starter-kit/dist_parallel_lab.py",
+        "resource_url": "https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html",
+        "deliverable": "独立手推 All-Reduce=RS+AG 与 FSDP 1.5x 通信量公式，读懂 nvidia-smi topo -m，跑通梯度分桶重叠模拟并掌握 NCCL 慢卡/死锁三板斧",
+        "status": "todo",
+        "mastery_level": 0,
+        "study_notes": "",
+        "sort_order": 2,
+    },
+    {
+        "track": "pretrain",
+        "stage": 3,
+        "stage_name": "预训练 · 阶段 3：超大规模分布式并行系统",
+        "pillar": "Infra",
         "title": "深入 FP8 混合精度训练与通信计算重叠（H20 Hopper FP8 / 细粒度 Block Quantization）",
         "resource_name": "DeepSeek-V3 / V4 Technical Reports & TransformerEngine",
         "resource_url": "https://github.com/deepseek-ai",
@@ -139,7 +153,7 @@ PRETRAIN_ROADMAP = [
         "status": "todo",
         "mastery_level": 0,
         "study_notes": "",
-        "sort_order": 2,
+        "sort_order": 3,
     },
     {
         "track": "pretrain",
@@ -1355,9 +1369,17 @@ def seed_if_empty(db, force=False):
         finally:
             conn.close()
 
-    # Backfill multi-GPU low-cost rental experiments (MGPU-01/02) & sample curves if missing
+    # Backfill multi-GPU collective communication roadmap item, MGPU-01/02 & sample curves if missing
     conn = db.connect()
     try:
+        comm_rm_exists = conn.execute(
+            "SELECT id FROM roadmap_items WHERE title LIKE '%集合通信内核%'"
+        ).fetchone()
+        if not comm_rm_exists:
+            comm_items = [it for it in PRETRAIN_ROADMAP if "集合通信内核" in it["title"]]
+            if comm_items:
+                _insert_batch(conn, comm_items, [], [], [], ts)
+                upgraded = True
         for mgpu_exp in MULTI_GPU_RENTAL_EXPERIMENTS:
             exists = conn.execute("SELECT id FROM experiments WHERE exp_code = ?", (mgpu_exp["exp_code"],)).fetchone()
             if not exists:

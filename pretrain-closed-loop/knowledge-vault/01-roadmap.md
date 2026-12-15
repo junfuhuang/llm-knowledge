@@ -54,6 +54,14 @@
   - 核心资料：DeepSeek-V3 / V4 Technical Reports & TransformerEngine (https://github.com/deepseek-ai)
   - 闭环产出标准：梳理哪些算子（Embedding、Output Head、Norm、MoE Gating）必须保持高精度以防数值发散
 
+### 预训练 · 阶段 3：超大规模分布式并行系统
+
+- [ ] **[Infra]** 吃透多卡集合通信内核：五大原语字节量手推、Ring vs Tree、NVLink/RDMA 拓扑、计算通信重叠与 NCCL 死锁排障 *(掌握度: 0/5)*
+  - 核心资料：NVIDIA NCCL Docs + PyTorch DDP Bucketing / FSDP Prefetch & starter-kit/dist_parallel_lab.py (https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/usage/collectives.html)
+  - 闭环产出标准：独立手推 All-Reduce=RS+AG 与 FSDP 1.5x 通信量公式，读懂 nvidia-smi topo -m，跑通梯度分桶重叠模拟并掌握 NCCL 慢卡/死锁三板斧
+
+### 阶段 3：超大规模分布式并行系统
+
 - [ ] **[Architecture]** 超长上下文架构演进：MLA 潜在注意力、压缩稀疏注意力（CSA/HCA）与线性混合注意力 *(掌握度: 0/5)*
   - 核心资料：DeepSeek-V4 & AI2 OLMo 3 Hybrid Attention Reports (https://allenai.org/olmo)
   - 闭环产出标准：对比标准 GQA、MLA、Linear+Full Hybrid 在 128K-1M 上下文下的 KV Cache 占用与大海捞针表现
