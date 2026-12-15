@@ -16,6 +16,7 @@ ALLOWED_SOURCE_FILES = {
     "posttrain_grpo.py": os.path.join(STARTER_DIR, "posttrain_grpo.py"),
     "evaluate.py": os.path.join(STARTER_DIR, "evaluate.py"),
     "bench_serving.py": os.path.join(STARTER_DIR, "bench_serving.py"),
+    "dist_parallel_lab.py": os.path.join(STARTER_DIR, "dist_parallel_lab.py"),
     "starter-README.md": os.path.join(STARTER_DIR, "README.md"),
 }
 
@@ -46,7 +47,10 @@ def build_roadmap_tutorial(item):
     pillar = item.get("pillar", "")
     ext_links = []
     if item.get("resource_url"):
-        ext_links.append({"label": item.get("resource_name", "原版公开教材") + " ↗", "url": item["resource_url"]})
+        rname = item.get("resource_name", "原版公开教材")
+        if "karpathy/nanoGPT" in item["resource_url"] and "starter-kit" in rname:
+            rname = "参考工程原型：Karpathy nanoGPT"
+        ext_links.append({"label": rname + " ↗", "url": item["resource_url"]})
 
     # ---------------- TRACK 1: PRETRAIN ----------------
     if "单卡破冰" in title or "30M" in title:
@@ -243,30 +247,46 @@ def build_roadmap_tutorial(item):
 
     if "5D 并行" in title or "Ultra-Scale" in title:
         return {
-            "lesson_title": "分布式系统精讲：一张图吃透 5D 并行（DP/ZeRO · TP · PP · CP · EP）切分法则",
-            "overview": "精炼《The Ultra-Scale Playbook》核心：当模型从单张 96GB 卡走向千卡集群，5 种并行维度分别切什么、通信瓶颈在哪、怎么组合？",
+            "lesson_title": "分布式系统精讲：一张图吃透 5D 并行（DP/ZeRO · TP · PP · CP · EP）与 ¥3 低成本多卡租用实战",
+            "overview": "没有自有集群也能亲手跑通多卡并行！先在当前 CPU 跑通右侧 `dist_parallel_lab.py` 4 进程通信与张量切分，再花 ¥3 按时租 15 分钟 `4×RTX 4090` 实测真卡显存跳水与总线带宽。",
             "sections": [
                 {
-                    "heading": "一、五大并行维度核心机制与通信原语对照",
+                    "heading": "一、五大并行维度核心机制与通信原语对照（右侧 `dist_parallel_lab.py` L36-225）",
                     "body": (
-                        "1. **DP / ZeRO / FSDP（数据并行与状态分片）**：每卡吃不同数据 Batch；ZeRO-1 切优化器状态，ZeRO-2 再切梯度（`Reduce-Scatter` + `All-Gather`），ZeRO-3/FSDP 连参数权重也切（前向反向动态 `All-Gather` 权重）。\n"
-                        "2. **TP（张量并行，Megatron 列切+行切）**：把单层 MLP/Attention 矩阵拆到多卡同算，每层前向反向需 **2 次 `All-Reduce`**，通信极其频繁且在关键路径上，**铁律：TP 严禁跨机，必须锁在单机 8 卡 NVLink 高速域内！**\n"
-                        "3. **PP（流水线并行）**：按层切分到不同机器，点对点传激活值（通信量极小，适合跨机慢速网），痛点是流水线气泡 `Bubble Ratio = (PP - 1) / MicroBatches`（现代用 1F1B Interleaved 或 DeepSeek DualPipe 双向重叠消除气泡）。\n"
+                        "1. **DP / ZeRO / FSDP（数据并行与状态分片）**：每卡吃不同数据 Batch；ZeRO-1 切优化器状态（12B/N），ZeRO-2 再切梯度（`Reduce-Scatter` + `All-Gather`），ZeRO-3/FSDP 连参数权重也切（前向反向动态 `All-Gather` 权重，右侧 L146-188 完整手写了 Ring 原语）。\n"
+                        "2. **TP（张量并行，Megatron 列切+行切，右侧 L190-238）**：MLP 第一层按列切 `ColumnParallel`（无需通信直接过 SiLU），第二层按行切 `RowParallel` 出口做 **1 次 `All-Reduce`**（加上 Attention 共每层前向 2 次、反向 2 次 `All-Reduce`），**铁律：TP 严禁跨机，必须锁在单机高速域内！**\n"
+                        "3. **PP（流水线并行）**：按层切分到不同机器，点对点传激活值（通信量极小，适合跨机慢速网），气泡率 `(PP - 1) / MicroBatches`（现代用 1F1B Interleaved 或 DeepSeek DualPipe 消除气泡）。\n"
                         "4. **CP（上下文序列并行，Ring-Attention）**：针对 128K–1M 超长序列，把序列维度 T 切到多卡，环状传递 KV 块重叠计算。\n"
-                        "5. **EP（MoE 专家并行）**：不同卡驻留不同路由专家，Token 经 **`All-to-All`** 跨卡分发再汇聚——这是现代大规模 MoE 的最大通信瓶颈！"
+                        "5. **EP（MoE 专家并行）**：不同卡驻留不同路由专家，Token 经 **`All-to-All`** 跨卡分发再汇聚。"
                     ),
                 },
                 {
                     "heading": "二、给你一套可直接背诵的集群并行切分口诀",
-                    "body": "• 单卡塞得下 → 单卡/纯 DDP；\n• 单机 8 卡塞不下静态状态 → 开 **ZeRO-2 / ZeRO-3 (FSDP)**；\n• 激活显存仍爆或模型 >30B → 机内开 **TP=2/4/8**，跨机叠加 **PP + ZeRO-1/2**；\n• 超长序列 (>64K) → 加 **CP**；细粒度 MoE → 加 **EP** 并做计算与 All-to-All 双微批重叠。",
+                    "body": "• 单卡塞得下 → 单卡/纯 DDP；\n• 单机多卡塞不下静态状态 → 开 **ZeRO-2 / ZeRO-3 (FSDP)**（例如 1.5B 模型在 4×4090 24GB 上跑 DDP 需 24.9GB 必爆显存，开 FSDP 瞬间降到 8.1GB！）；\n• 激活显存仍爆或模型 >30B → 机内开 **TP=2/4/8**，跨机叠加 **PP + ZeRO-1/2**；\n• 超长序列 (>64K) → 加 **CP**；细粒度 MoE → 加 **EP**。",
+                },
+                {
+                    "heading": "三、个人无集群怎么练？15 分钟仅花 ¥3 的按时租卡实操清单",
+                    "body": (
+                        "• **国内高性价比首选**：在 **AutoDL / 仙宫云** 按量计费租 1 台 **`4×RTX 3090 (¥5/h)` 或 `4×RTX 4090 (¥8/h)`**（海外可选 **Vast.ai / RunPod / Prime Intellect** 租 `8×A100/H100 SXM NVLink`）。\n"
+                        "• **PCIe vs NVLink 硬件必知**：消费级 4090 走主板 PCIe（`busbw ≈ 12~22 GB/s`），跑 FSDP/ZeRO 代码行为与 H100 100% 一致；若想测满血 TP 吞吐，选后缀带 `SXM / NVLink` 的 A800/H20/H100（`busbw ≥ 300 GB/s`）。\n"
+                        "• **省钱铁律**：开机运行下方 `torchrun` 命令 → 15 分钟测完回传 `MGPU-01` → **立刻点『无卡模式关机/销毁』**，全程花费不到 3 块钱！"
+                    ),
                 },
             ],
-            "commands": "# 在工作台『04 · 炼丹实验』切到模式 B（预训练推演器），依次切换 DDP -> ZeRO-1 -> ZeRO-2 -> ZeRO-3 观察显存条变化！",
+            "commands": (
+                "cd /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit\n"
+                "# 1) 现在无需 GPU！直接启动 4 进程验证 Ring Reduce-Scatter/All-Gather + Megatron TP 与 4x4090 显存账本：\n"
+                "python3 dist_parallel_lab.py --mode cpu-sim-verify --params-m 1500\n\n"
+                "# 2) AutoDL 租到 4x3090 / 4x4090 后一键真卡实测（测完立刻关机仅花 ¥2~3）：\n"
+                "torchrun --nproc_per_node=4 dist_parallel_lab.py --mode torchrun --params-m 350 --exp-code MGPU-01"
+            ),
             "self_checks": [
-                "自检：为什么 TP（张量并行）一般绝不开到 16 或 32（跨节点）？（答：TP 每层都要同步 All-Reduce 激活，一旦跨机走 IB/RoCE 网络，延迟会直接把 GPU 算力拖跌到 15% MFU 以下！）",
+                "自检 1：为什么 TP（张量并行）一般绝不开到 16 或 32（跨节点）？（答：TP 每层都要同步 All-Reduce 激活，一旦跨机走慢速网，通信等待直接把 MFU 拖垮到 15% 以下！）",
+                "自检 2：1.5B 模型在 4×RTX 4090 (24GB) 上跑纯 DDP 为什么会 OOM，开 FSDP(ZeRO-3) 后单卡大约降到多少 GB？（答：纯 DDP 每卡都要存完整 16B/param ≈ 24.9GB > 24GB；FSDP 把权重+梯度+优化器全除 4，单卡降至约 8.1GB）",
             ],
             "code_tabs": [
-                {"label": "starter-kit 总体架构说明", "file": "starter-README.md", "start": 1, "end": 120},
+                {"label": "dist_parallel_lab.py · ZeRO/TP 显存账本与 4进程 Ring/TP 手写实现 (L36-245)", "file": "dist_parallel_lab.py", "start": 36, "end": 245},
+                {"label": "dist_parallel_lab.py · 真多卡 torchrun 带宽探针与 DDP/ZeRO1/FSDP 实测 (L298-448)", "file": "dist_parallel_lab.py", "start": 298, "end": 448},
             ],
             "external_links": ext_links,
         }
@@ -379,13 +399,20 @@ def build_roadmap_tutorial(item):
                         "• **On-Policy Distillation（小模型提分捷径）**：让 1.5B/4B 小模型自己采样轨迹（避免离线 SFT 训练-推理解码分布不一致的 Exposure Bias），再请 70B+/MoE 旗舰教师模型在小模型采样出的每个位置给出 Top-K Logits 做逆向/前向 KL 对齐，算力开销远小于纯 RL 却能逼近旗舰推理表现！"
                     ),
                 },
+                {
+                    "heading": "三、低成本多卡 `verl` 实操配方（AutoDL 租 `4×RTX 4090` 半小时仅花 ¥4）",
+                    "body": (
+                        "当你在 24GB 显卡上跑 3B/7B GRPO 时，租 1 台 `4×RTX 4090 (共 96GB)`，在 `verl` 启动参数中设：`trainer.n_gpus_per_node=4`、`actor_rollout_ref.rollout.tensor_model_parallel_size=2`（2 卡一组并行 vLLM 采样）、`actor_rollout_ref.rollout.gpu_memory_utilization=0.55` + `enable_sleep_mode=True`，训练阶段自动切 4 卡 FSDP 全分片更新（对应工作台实验 `MGPU-02`）！"
+                    ),
+                },
             ],
-            "commands": "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/posttrain_grpo.py --self-check",
+            "commands": "python3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/posttrain_grpo.py --self-check\npython3 /data/workspace/llm-knowledge/pretrain-closed-loop/starter-kit/dist_parallel_lab.py --mode cpu-sim-verify",
             "self_checks": [
                 "自检：为什么传统离线蒸馏（直接拿教师模型写好的 10 万条长思维链给小模型做 SFT）常不如 On-Policy 在线蒸馏？（答：小模型容量有限，强背自己根本采样不出来的高难教师轨迹会在推理自回归时一步错步步偏；在学生自己生成的轨迹分布上由教师纠偏才无分布鸿沟）",
             ],
             "code_tabs": [
                 {"label": "posttrain_grpo.py · 完整 GRPO 采样与掩码梯度实现 (L290-440)", "file": "posttrain_grpo.py", "start": 290, "end": 440},
+                {"label": "dist_parallel_lab.py · 多卡 FSDP / TP 显存与通信实测脚本 (L298-448)", "file": "dist_parallel_lab.py", "start": 298, "end": 448},
             ],
             "external_links": ext_links,
         }

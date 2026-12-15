@@ -15,6 +15,9 @@
 5. `bench_serving.py`：**零依赖流式推理服务并发压测与 Prefix-Cache 探针套件**：
    - 基于真实 OpenAI 兼容 SSE 流（`stream=True`）精确剥离 **`TTFT`（首字延迟 P50/P95）**、**`TPOT`（逐字解码间隔）**、**并发输出总吞吐 (`tok/s` / `QPS`)**，并内置 **Prefix Caching / RadixAttention 共享长前缀命中加速比探针**；
    - 无卡期在当前 CPU 终端运行 `python3 bench_serving.py --mode local-mock-verify` 即可拉起本地模拟流式引擎完成端到端压测校验！
+6. `dist_parallel_lab.py`：**15 分钟低成本多卡分布式并行实验室（无自有集群也能亲手跑通多卡）**：
+   - **无卡模式（`--mode cpu-sim-verify`）**：在当前 CPU 终端直接拉起 4 个真实子进程 (`rank=0..3`) 完整跑通 `Ring Reduce-Scatter + 分片更新 + All-Gather (FSDP/ZeRO-3)` 与手写 `Megatron ColumnParallel + RowParallel 张量并行` 数值对拍，并打印 `4×RTX 4090 (24GB)` 显存切分生死线大表；
+   - **真多卡模式（`--mode torchrun`）**：当在 AutoDL / RunPod 按小时花 ¥2~3 租 15 分钟 `4×RTX 3090/4090` 时，一键实测卡间 `All-Reduce` 物理总线带宽（识别 PCIe vs NVLink）与 `DDP vs ZeRO-1 vs FSDP` 单卡显存阶梯下降，并自动回传工作台 `MGPU-01`！
 
 ---
 
@@ -53,4 +56,14 @@ python3 posttrain_grpo.py --mode sandbox-grpo --sft-warmup-steps 100 --steps 150
 
 # 3. 进阶：在单张 96GB H20 上直接接入 HuggingFace / 内网镜像中的开源基座模型跑 GRPO
 python3 posttrain_grpo.py --mode hf-grpo --hf-model /cfs/models/Qwen3-1.7B --sft-warmup-steps 0 --steps 200 --rl-lr 1e-6 --group-size 8 --exp-code POST-01
+```
+
+### 四、多卡分布式并行实战：无卡 4 进程预演 + AutoDL `4×RTX 4090` 15 分钟 ¥3 实测 (`MGPU-01`)
+
+```bash
+# 1. 无卡期现在即跑：4 进程通信原语 & Megatron TP 数值核验 + 4x4090 显存账本
+python3 dist_parallel_lab.py --mode cpu-sim-verify --params-m 1500
+
+# 2. 按时租到 4x3090 / 4x4090 后开机即测（15 分钟测完务必立刻切『无卡模式关机/销毁』）：
+torchrun --nproc_per_node=4 dist_parallel_lab.py --mode torchrun --params-m 350 --exp-code MGPU-01
 ```

@@ -174,13 +174,29 @@ def run_tests():
         )
         assert "ALL EVALUATION & DECONTAMINATION CHECKS PASSED!" in eval_out
 
-        # 10. Streaming Serving Benchmark & Prefix-Cache Probe CLI Check
+        # 10. Streaming Serving Benchmark & Multi-GPU Distributed Parallelism Lab CLI Checks
         bench_script = os.path.join(PROJECT_ROOT, "starter-kit", "bench_serving.py")
         bench_out = subprocess.check_output(
             [sys.executable, bench_script, "--mode", "local-mock-verify"],
             universal_newlines=True,
         )
         assert "ALL SERVING BENCHMARK & PREFIX-CACHE CHECKS PASSED!" in bench_out
+
+        dist_script = os.path.join(PROJECT_ROOT, "starter-kit", "dist_parallel_lab.py")
+        dist_out = subprocess.check_output(
+            [sys.executable, dist_script, "--mode", "cpu-sim-verify", "--params-m", "1500"],
+            universal_newlines=True,
+        )
+        assert "ALL MULTI-GPU PARALLELISM & COLLECTIVES CHECKS PASSED!" in dist_out
+
+        code, post_rent_est = http_json(
+            base_url, "POST", "/api/calculator/posttrain",
+            {"algo": "GRPO", "tuning_mode": "LoRA", "model_params_b": 4.0, "hw_preset": "RENT_4X4090_FSDP"},
+        )
+        assert code == 200 and post_rent_est["est_cost_cny"] > 0
+
+        code, dist_src = http_json(base_url, "GET", "/api/source?file=dist_parallel_lab.py&start=1&end=30")
+        assert code == 200 and len(dist_src["lines"]) == 30
 
         # 11. Experiment Training Curve Upload & Full JSON Snapshot Dump/Restore
         code, exps_list = http_json(base_url, "GET", "/api/experiments")

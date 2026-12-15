@@ -1,5 +1,22 @@
 # 全栈实验与踩坑复盘日志（预训练消融 · GRPO 强化学习 · 评测压测）
 
+## [MGPU-02] 【多卡 RL 架构实验 · AutoDL 4×4090 约 ¥5】verl 4 卡训推协同：TP=2 vLLM 采样 + FSDP=4 GRPO 策略更新实战 (`② 后训练 & 强化学习 (SFT/DPO/GRPO) [核心主干]` · `planned`)
+
+- **规模配置**：总参数 `3000.0M`（激活 `3000.0M`） | 训练/采样预算 `0.020B Tokens`
+- **算法与系统**：`Qwen2.5/Qwen3-3B + verl HybridEngine (vLLM + FSDP)` | 优化/RL策略：`GRPO (G=8, Clip-Higher, Rollout TP=2, Actor FSDP=4)` | 精度：`BF16` | 运行形态：`4-GPU Co-located HybridEngine (TP=2 Rollout / FSDP=4 Train)` (按时租用 4x RTX 4090 24GB (AutoDL ~¥8/h, 实操 30min ~¥4-5))
+- **预算与实测指标**：预算 `30 min 多卡训推切换验证` | 预估峰值显存 `17.8 GB` | Val Loss / Reward: `-` | 实测 MFU / 吞吐效率: `-`
+- **核心假设**：在单张 24GB 4090 塞不下 7B GRPO 全流程时，租用 4×4090 (总计 96GB) 通过 verl HybridEngine (Rollout TP=2 + Actor FSDP=4 + Sleep Mode 释放 KV Cache) 跑通 3B/7B 数学 GRPO。
+- **踩坑与稳定性复盘**：vLLM `gpu_memory_utilization` 在同卡混部时不能设 0.9，需控制在 0.5~0.6 并开启 `enable_sleep_mode=True`，否则切换回 FSDP 反向传播时会触发 CUDA OOM。
+
+## [MGPU-01] 【多卡 15分钟低成本实验 · AutoDL 4×4090 约 ¥3】1.5B 模型 DDP(爆显存) vs ZeRO-1 vs FSDP(ZeRO-3) vs TP 显存与带宽实测 (`① 预训练 & Mid-training [核心主干]` · `planned`)
+
+- **规模配置**：总参数 `1500.0M`（激活 `1500.0M`） | 训练/采样预算 `0.010B Tokens`
+- **算法与系统**：`1.5B Modern Transformer + Megatron Column/Row TP` | 优化/RL策略：`AdamW (DDP vs ZeroRedundancyOptimizer vs FSDP)` | 精度：`BF16` | 运行形态：`4-GPU DDP / ZeRO-1 / FSDP(ZeRO-3) / TP=2` (按时租用 4x RTX 4090 24GB (AutoDL ~¥8/h, 实操 15min ~¥2-3))
+- **预算与实测指标**：预算 `15 min 极速对比 (torchrun --nproc_per_node=4 dist_parallel_lab.py)` | 预估峰值显存 `8.1 GB` | Val Loss / Reward: `-` | 实测 MFU / 吞吐效率: `-`
+- **核心假设**：验证 1.5B 模型在 4×RTX 4090 (24GB PCIe) 上跑纯 DDP 必爆显存 (~24.9GB)，开启 FSDP(ZeRO-3) 后单卡降至 ~8.1GB 轻松跑通，并实测 PCIe (~18GB/s) 与 NVLink (~300GB/s+) 的 All-Reduce 总线带宽差异。
+- **踩坑与稳定性复盘**：【租卡省钱与避坑】消费级 4x4090 走主板 PCIe 无 NVLink，跑 FSDP/ZeRO-2 性价比极高，但 TP=4 每层两次 All-Reduce 会受 PCIe 带宽限制；做完 15 分钟测试拿到回传数据后务必立刻切『无卡模式关机/销毁』防忘关扣费！
+- **实验结论**：曲线 step 1→4 依次对应 DDP(24.9G OOM) → ZeRO-1(12.3G) → ZeRO-2(10.2G) → FSDP ZeRO-3(8.1G) 的单卡显存阶梯跳水。
+
 ## [EXT-02] 【选修 · 向上系统】带外部检索 Token 掩码的微缩 Search-R1（Agentic RAG）多跳问答实验 (`④ 高阶选修：多模态 · 底层算子 · 记忆RAG · 剪枝压缩` · `planned`)
 
 - **规模配置**：总参数 `1500.0M`（激活 `1500.0M`） | 训练/采样预算 `0.020B Tokens`

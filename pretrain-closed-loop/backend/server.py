@@ -124,33 +124,36 @@ def compute_posttrain_estimate(params):
     hw_preset = params.get("hw_preset", "H20_BF16")
 
     hw_table = {
-        "H20_BF16": {"name": "1x NVIDIA H20 (96G · 4.0TB/s)", "tflops": 148.0, "bw_tbs": 4.0, "vram": 96.0, "rollout_fp8": False},
-        "H20_FP8":  {"name": "1x NVIDIA H20 (96G · FP8 Rollout)", "tflops": 296.0, "bw_tbs": 4.0, "vram": 96.0, "rollout_fp8": True},
-        "P800_BF16": {"name": "1x 昆仑芯 P800 (96G · 2.4TB/s)", "tflops": 345.0, "bw_tbs": 2.4, "vram": 96.0, "rollout_fp8": False},
+        "H20_BF16": {"name": "1x NVIDIA H20 (96G · 公司借卡 ¥0)", "tflops": 148.0, "bw_tbs": 4.0, "vram": 96.0, "gpus": 1, "price_cny": 0.0, "rollout_fp8": False},
+        "H20_FP8":  {"name": "1x NVIDIA H20 (96G · FP8 Rollout ¥0)", "tflops": 296.0, "bw_tbs": 4.0, "vram": 96.0, "gpus": 1, "price_cny": 0.0, "rollout_fp8": True},
+        "P800_BF16": {"name": "1x 昆仑芯 P800 (96G · 公司借卡 ¥0)", "tflops": 345.0, "bw_tbs": 2.4, "vram": 96.0, "gpus": 1, "price_cny": 0.0, "rollout_fp8": False},
+        "RENT_4X4090_FSDP": {"name": "租用 4x RTX 4090 (4x24G FSDP · ~¥8/h)", "tflops": 660.0, "bw_tbs": 4.0, "vram": 24.0, "gpus": 4, "price_cny": 8.0, "rollout_fp8": False},
+        "RENT_4X3090_FSDP": {"name": "租用 4x RTX 3090 (4x24G FSDP · ~¥5/h)", "tflops": 284.0, "bw_tbs": 3.7, "vram": 24.0, "gpus": 4, "price_cny": 5.0, "rollout_fp8": False},
     }
     hw = hw_table.get(hw_preset, hw_table["H20_BF16"])
+    n_gpus = float(hw.get("gpus", 1))
 
     n_params = model_params_b * 1e9
     trainable_ratio = 0.025 if tuning_mode == "LoRA" else 1.0  # LoRA ~2.5% trainable parameters
 
-    # 1. Weights & Reference Model Memory
-    policy_weights_gb = (n_params * 2.0) / (1024.0 ** 3)
+    # 1. Weights & Reference Model Memory (FSDP shards across n_gpus when n_gpus > 1)
+    policy_weights_gb = ((n_params * 2.0) / (1024.0 ** 3)) / n_gpus
     # In Full-Param DPO/GRPO without offloading, a frozen BF16/FP8 Reference Model is held;
     # In LoRA mode, disabling adapter exposes the base model directly as Reference (0 extra GB!).
     if algo in ("DPO", "GRPO") and tuning_mode == "Full":
         ref_bytes = 1.0 if hw["rollout_fp8"] else 2.0
-        ref_weights_gb = (n_params * ref_bytes) / (1024.0 ** 3)
+        ref_weights_gb = ((n_params * ref_bytes) / (1024.0 ** 3)) / n_gpus
     else:
         ref_weights_gb = 0.0
 
-    # 2. Gradients & Optimizer States (only on trainable parameters!)
-    grads_gb = (n_params * trainable_ratio * 2.0) / (1024.0 ** 3)
-    opt_gb = (n_params * trainable_ratio * 12.0) / (1024.0 ** 3)
+    # 2. Gradients & Optimizer States (only on trainable parameters, FSDP-sharded on multi-GPU)
+    grads_gb = ((n_params * trainable_ratio * 2.0) / (1024.0 ** 3)) / n_gpus
+    opt_gb = ((n_params * trainable_ratio * 12.0) / (1024.0 ** 3)) / n_gpus
 
     # 3. KV Cache (modern GQA + PagedAttention ~36KB/tok per B params, ~55% avg page occupancy)
     kv_bytes_per_tok = model_params_b * 36000.0 * (0.5 if hw["rollout_fp8"] else 1.0)
     concurrent_seqs = (rollout_batch_prompts * group_size) if algo == "GRPO" else 4
-    kv_and_act_gb = (concurrent_seqs * (max_seq_len * 0.55) * kv_bytes_per_tok) / (1024.0 ** 3) + (model_params_b * 0.75)
+    kv_and_act_gb = ((concurrent_seqs * (max_seq_len * 0.55) * kv_bytes_per_tok) / (1024.0 ** 3)) / n_gpus + (model_params_b * 0.75 / max(1.0, n_gpus * 0.5))
     overhead_gb = 2.0
 
     total_vram_gb = policy_weights_gb + ref_weights_gb + grads_gb + opt_gb + kv_and_act_gb + overhead_gb
@@ -179,11 +182,17 @@ def compute_posttrain_estimate(params):
     update_hours = (update_flops / (hw["tflops"] * 0.42 * 1e12)) / 3600.0
     total_hours = rollout_hours + update_hours
     rollout_share_pct = round((rollout_hours * 100.0 / total_hours), 1) if total_hours > 0 else 0.0
+    est_cost_cny = round(total_hours * float(hw.get("price_cny", 0.0)), 1)
 
-    fit_ok = total_vram_gb <= (hw["vram"] - 4.0)
+    safety_margin = 2.0 if hw["vram"] <= 24.0 else 4.0
+    fit_ok = total_vram_gb <= (hw["vram"] - safety_margin)
     if not fit_ok:
-        advice = "显存预警 (%.1fG > %.0fG)：建议切换为 LoRA 模式（立刻省去 Reference 模型与 97%% 优化器显存），或在 verl 中开启 Ref CPU Offload！" % (
+        advice = "显存预警 (单卡 %.1fG > %.0fG 上限)：建议切换为 LoRA 模式（立刻省去 Reference 模型与 97%% 优化器显存），或在 verl 中开启 FSDP + Ref CPU Offload！" % (
             total_vram_gb, hw["vram"]
+        )
+    elif n_gpus > 1:
+        advice = "%s 单卡峰值 %.1fG ≤ %.0fG！整轮实验约 %.2f 小时，按时租用预计花费约 ¥%.1f（跑完切记立刻无卡关机）。" % (
+            hw["name"], total_vram_gb, hw["vram"], total_hours, est_cost_cny
         )
     elif algo == "GRPO" and rollout_share_pct >= 65.0:
         advice = "典型 RLVR 瓶颈诊断：采样生成占总耗时 %.0f%%！优先用 H20 (4.0TB/s 带宽 + FP8 vLLM Prefix Caching) 可大幅压缩单次借卡时长。" % rollout_share_pct
@@ -196,6 +205,8 @@ def compute_posttrain_estimate(params):
         "algo": algo,
         "tuning_mode": tuning_mode,
         "hw_name": hw["name"],
+        "card_vram_limit_gb": hw["vram"],
+        "est_cost_cny": est_cost_cny,
         "total_tokens_m": round(total_tokens / 1e6, 1),
         "total_hours": round(total_hours, 2),
         "rollout_hours": round(rollout_hours, 2),

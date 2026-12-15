@@ -251,11 +251,13 @@
               </div>
 
               <div class="form-row-4">
-                <label>单张借卡型号
+                <label>借卡 / 按时租用配置
                   <select id="postHwPreset" class="input-select">
-                    <option value="H20_BF16" selected>H20 96G (4.0TB/s · BF16)</option>
-                    <option value="H20_FP8">H20 96G (FP8 vLLM Rollout)</option>
-                    <option value="P800_BF16">昆仑芯 P800 96G (345TF)</option>
+                    <option value="H20_BF16" selected>公司借卡 1x H20 96G (BF16 · ¥0)</option>
+                    <option value="H20_FP8">公司借卡 1x H20 96G (FP8 Rollout · ¥0)</option>
+                    <option value="P800_BF16">公司借卡 1x 昆仑芯 P800 96G (¥0)</option>
+                    <option value="RENT_4X4090_FSDP">AutoDL租用 4x RTX 4090 (4x24G FSDP · ~¥8/h)</option>
+                    <option value="RENT_4X3090_FSDP">AutoDL租用 4x RTX 3090 (4x24G FSDP · ~¥5/h)</option>
                   </select>
                 </label>
                 <label>训练题目数 (Prompts)
@@ -280,6 +282,14 @@
           <!-- Pre-training Calculator Panel -->
           <div class="calc-grid hidden" id="preCalcPanel">
             <div class="calc-inputs">
+              <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:4px">
+                <span style="font-size:12px;color:var(--text-sub)">一键套用算力场景：</span>
+                <button type="button" class="btn btn-sm btn-ghost js-pre-preset" data-gpus="1" data-peak="148" data-zero="0" data-params="60" data-tok="0.6">单卡 H20 96G (公司借用 ¥0)</button>
+                <button type="button" class="btn btn-sm btn-ghost js-pre-preset" data-gpus="1" data-peak="345" data-zero="0" data-params="85" data-tok="0.8">单卡 P800 96G (公司借用 ¥0)</button>
+                <button type="button" class="btn btn-sm btn-ghost js-pre-preset" data-gpus="4" data-peak="165" data-zero="3" data-params="1500" data-tok="0.05">租 4×4090 练 FSDP (AutoDL ~¥8/h)</button>
+                <button type="button" class="btn btn-sm btn-ghost js-pre-preset" data-gpus="4" data-peak="71" data-zero="3" data-params="1500" data-tok="0.02">租 4×3090 极低价练并行 (~¥5/h)</button>
+                <button type="button" class="btn btn-sm btn-ghost js-pre-preset" data-gpus="8" data-peak="312" data-zero="2" data-params="7000" data-tok="0.2">租 8×A800 NVLink (~¥55/h)</button>
+              </div>
               <div class="form-row-3">
                 <label>总参数量 (M)
                   <input type="number" id="calcTotalParams" class="input-text" value="60" min="1" step="10" />
@@ -319,13 +329,15 @@
                 <label>GPU 数量
                   <input type="number" id="calcNumGpus" class="input-text" value="1" min="1" step="1" />
                 </label>
-                <label>单卡峰值 TFLOPs
+                <label>单卡型号 / 租用单价
                   <select id="calcGpuPeak" class="input-select">
-                    <option value="148" selected>NVIDIA H20 BF16 (148 TF · 96G)</option>
-                    <option value="296">NVIDIA H20 FP8 (296 TF · 96G)</option>
-                    <option value="345">昆仑芯 P800 BF16 (345 TF · 96G)</option>
-                    <option value="312">NVIDIA A100 BF16 (312 TF · 80G)</option>
-                    <option value="989">H100/H800 BF16 (989 TF · 80G)</option>
+                    <option value="148" data-vram="96" data-price="0" selected>NVIDIA H20 BF16 (148 TF · 96G · 借卡¥0)</option>
+                    <option value="296" data-vram="96" data-price="0">NVIDIA H20 FP8 (296 TF · 96G · 借卡¥0)</option>
+                    <option value="345" data-vram="96" data-price="0">昆仑芯 P800 BF16 (345 TF · 96G · 借卡¥0)</option>
+                    <option value="165" data-vram="24" data-price="2.0">RTX 4090 BF16 (165 TF · 24G · 租~¥2/卡/h)</option>
+                    <option value="71" data-vram="24" data-price="1.25">RTX 3090 FP16 (71 TF · 24G · 租~¥1.3/卡/h)</option>
+                    <option value="312" data-vram="80" data-price="6.8">A800/A100 NVLink (312 TF · 80G · 租~¥6.8/卡/h)</option>
+                    <option value="989" data-vram="80" data-price="13.5">H800/H100 NVLink (989 TF · 80G · 租~¥13.5/卡/h)</option>
                   </select>
                 </label>
                 <label>预估 MFU (%)

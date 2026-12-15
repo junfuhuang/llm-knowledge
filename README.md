@@ -22,3 +22,4 @@
   - [`posttrain_grpo.py`](./pretrain-closed-loop/starter-kit/posttrain_grpo.py)：从零手写纯 PyTorch 后训练主程序（`Assistant-Only SFT 冷启动` + `GRPO / DAPO Clip-Higher 可验证强化学习`）
   - [`evaluate.py`](./pretrain-closed-loop/starter-kit/evaluate.py)：大模型全栈科学评测与 13-gram 去污染打分套件（`PPL/BPC` + `Pass@k` + `LLM-as-a-Judge 去位置偏置` + Badcase 自动回流工作台）
   - [`bench_serving.py`](./pretrain-closed-loop/starter-kit/bench_serving.py)：流式推理服务并发压测与 Prefix-Cache 加速比探针（实测 `TTFT`、`TPOT`、`tok/s` 与冷热缓存命中比）
+  - [`dist_parallel_lab.py`](./pretrain-closed-loop/starter-kit/dist_parallel_lab.py)：15 分钟低成本多卡分布式并行实验室（无卡 4 进程 Ring `Reduce-Scatter/All-Gather` & `Megatron-TP` 对拍 + 按时租卡 `4×4090` `torchrun` `DDP/ZeRO-1/FSDP` 显存与 `PCIe/NVLink` 带宽实测）

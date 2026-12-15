@@ -907,11 +907,14 @@
     const pct = function (v) { return Math.max(2, Math.round((v / tot) * 100)); };
     const vramColor = res.fit_96gb ? "var(--accent-green)" : "var(--accent-red)";
 
+    const vramLimit = res.card_vram_limit_gb || 96;
+    const costBadge = res.est_cost_cny > 0 ? (" · 预计花费 ~¥" + res.est_cost_cny) : " · 公司借卡 ¥0";
+
     document.getElementById("postCalcResultBox").innerHTML =
       '<div class="calc-kpi-grid">' +
-        '<div class="calc-kpi"><div class="calc-kpi-label">预估借卡总耗时</div><div class="calc-kpi-val">' + res.total_hours + " 小时</div></div>" +
+        '<div class="calc-kpi"><div class="calc-kpi-label">预估总耗时 & 费用</div><div class="calc-kpi-val">' + res.total_hours + "h" + costBadge + "</div></div>" +
         '<div class="calc-kpi"><div class="calc-kpi-label">采样 vs 更新耗时拆分</div><div class="calc-kpi-val" style="font-size:13.5px">采样 ' + res.rollout_hours + "h (" + res.rollout_share_pct + "%) / 更新 " + res.update_hours + "h</div></div>" +
-        '<div class="calc-kpi"><div class="calc-kpi-label">96GB 单卡峰值显存</div><div class="calc-kpi-val" style="color:' + vramColor + '">' + res.vram_per_gpu_gb + " GB</div></div>" +
+        '<div class="calc-kpi"><div class="calc-kpi-label">' + vramLimit + 'GB 单卡峰值显存</div><div class="calc-kpi-val" style="color:' + vramColor + '">' + res.vram_per_gpu_gb + " GB</div></div>" +
       "</div>" +
       "<div>" +
         '<div style="display:flex;justify-content:space-between;font-size:12px"><span>后训练显存账本 (' + esc(res.algo) + " · " + esc(res.tuning_mode) + ')</span><span>总采样/训练量 ' + res.total_tokens_m + "M Tokens</span></div>" +
@@ -961,14 +964,26 @@
     const totalVram = Math.max(0.1, res.vram_per_gpu_gb);
     const pct = function (v) { return Math.max(2, Math.round((v / totalVram) * 100)); };
 
+    const peakSelect = document.getElementById("calcGpuPeak");
+    const selOpt = peakSelect.options[peakSelect.selectedIndex];
+    const cardVramLimit = Number((selOpt && selOpt.dataset.vram) || 96);
+    const cardPricePerHour = Number((selOpt && selOpt.dataset.price) || 0);
+    const estCostCny = (res.wall_hours * payload.num_gpus * cardPricePerHour).toFixed(1);
+    const fitCard = res.vram_per_gpu_gb <= (cardVramLimit - 1.5);
+    const vramCol = fitCard ? "var(--accent-green)" : "var(--accent-red)";
+    const costStr = cardPricePerHour > 0 ? (" · 租卡约 ¥" + estCostCny) : " · 公司借卡 ¥0";
+    const oomTip = fitCard
+      ? ("单卡 " + res.vram_per_gpu_gb + " GB ≤ " + cardVramLimit + " GB 上限，可稳定运行！")
+      : ("警告：单卡需 " + res.vram_per_gpu_gb + " GB > " + cardVramLimit + " GB 必爆显存(OOM)！请将『ZeRO / FSDP 分片』切至 ZeRO-2 或 ZeRO-3(FSDP)，或增加 GPU 数量！");
+
     document.getElementById("calcResultBox").innerHTML =
       '<div class="calc-kpi-grid">' +
         '<div class="calc-kpi"><div class="calc-kpi-label">总训练算力 (6·N_act·D)</div><div class="calc-kpi-val">' + esc(res.total_flops_sci) + "</div></div>" +
-        '<div class="calc-kpi"><div class="calc-kpi-label">预估借卡耗时</div><div class="calc-kpi-val">' + res.wall_hours + " 小时</div></div>" +
-        '<div class="calc-kpi"><div class="calc-kpi-label">预估单卡显存峰值</div><div class="calc-kpi-val" style="color:var(--accent-green)">' + res.vram_per_gpu_gb + " GB</div></div>" +
+        '<div class="calc-kpi"><div class="calc-kpi-label">预估耗时 & 租卡预算</div><div class="calc-kpi-val">' + res.wall_hours + "h" + costStr + "</div></div>" +
+        '<div class="calc-kpi"><div class="calc-kpi-label">单卡显存峰值 (限 ' + cardVramLimit + 'G)</div><div class="calc-kpi-val" style="color:' + vramCol + '">' + res.vram_per_gpu_gb + " GB</div></div>" +
       "</div>" +
       "<div>" +
-        '<div style="display:flex;justify-content:space-between;font-size:12px"><span>预训练显存分布账本</span><span>总计 ' + res.gpu_hours + " GPU·Hours</span></div>" +
+        '<div style="display:flex;justify-content:space-between;font-size:12px"><span>单卡显存切分账本 (' + payload.num_gpus + "卡 · ZeRO-" + payload.zero_stage + ')</span><span>总计 ' + res.gpu_hours + " GPU·Hours</span></div>" +
         '<div class="vram-bar">' +
           '<div style="width:' + pct(b.weights) + '%;background:#4f8cff"></div>' +
           '<div style="width:' + pct(b.gradients) + '%;background:#a78bfa"></div>' +
@@ -982,6 +997,9 @@
           "<span><b style='color:#f5b041'>■</b> 优化器 " + b.optimizer_states + "G</span>" +
           "<span><b style='color:#2dd4a7'>■</b> 激活 " + b.activations + "G</span>" +
         "</div>" +
+      "</div>" +
+      '<div style="font-size:12.5px;padding:8px 10px;background:var(--bg-card);border-radius:6px;border-left:3px solid ' + vramCol + ';margin-bottom:6px">' +
+        "<strong>显存与多卡切分诊断：</strong>" + esc(oomTip) +
       "</div>" +
       '<div style="font-size:12.5px;padding:8px 10px;background:var(--bg-card);border-radius:6px;border-left:3px solid var(--primary)">' +
         "<strong>数据/参数比 (" + res.tokens_per_active_param + "x)：</strong>" + esc(res.scaling_regime) +
@@ -1245,6 +1263,10 @@
       { key: "exact_acc", label: "推理精确准确率 (%)", color: "#4f8cff" },
       { key: "entropy", label: "策略分布熵 Policy Entropy", color: "#a78bfa" },
       { key: "avg_len", label: "思维链平均生成长度", color: "#f5b041" },
+      { key: "vram_gb", label: "单卡峰值显存 (GB · DDP→ZeRO→FSDP)", color: "#4f8cff" },
+      { key: "opt_vram_gb", label: "单卡优化器分片显存 (GB)", color: "#f5b041" },
+      { key: "comm_ms", label: "单步跨卡通信耗时 (ms)", color: "#a78bfa" },
+      { key: "tok_per_sec", label: "集群吞吐 (tokens/s)", color: "#2dd4a7" },
     ];
 
     const available = metricDefs.filter(function (m) {
@@ -1706,6 +1728,18 @@
     ].forEach(function (id) {
       document.getElementById(id).addEventListener("input", runPreCalculator);
       document.getElementById(id).addEventListener("change", runPreCalculator);
+    });
+
+    document.querySelectorAll(".js-pre-preset").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        document.getElementById("calcNumGpus").value = btn.dataset.gpus;
+        document.getElementById("calcGpuPeak").value = btn.dataset.peak;
+        document.getElementById("calcZero").value = btn.dataset.zero;
+        document.getElementById("calcTotalParams").value = btn.dataset.params;
+        document.getElementById("calcActiveParams").value = btn.dataset.params;
+        document.getElementById("calcTokensB").value = btn.dataset.tok;
+        runPreCalculator();
+      });
     });
 
     document.getElementById("btnSaveCalcToExp").addEventListener("click", function () {
